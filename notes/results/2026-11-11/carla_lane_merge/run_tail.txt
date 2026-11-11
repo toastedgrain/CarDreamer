@@ -1,0 +1,200 @@
+[CARLA] Terminal condition triggered: destination_reached
+episode 220: 179 steps, score 683.1, destination_reached; 41135/50000 steps; actions matching upstream: 41135
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 221: 185 steps, score 707.5, destination_reached; 41320/50000 steps; actions matching upstream: 41320
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 222: 179 steps, score 688.5, destination_reached; 41499/50000 steps; actions matching upstream: 41499
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 223: 197 steps, score 697.3, destination_reached; 41696/50000 steps; actions matching upstream: 41696
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 224: 176 steps, score 680.1, destination_reached; 41872/50000 steps; actions matching upstream: 41872
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 225: 202 steps, score 696.4, destination_reached; 42074/50000 steps; actions matching upstream: 42074
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 226: 176 steps, score 702.3, destination_reached; 42250/50000 steps; actions matching upstream: 42250
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 227: 178 steps, score 709.8, destination_reached; 42428/50000 steps; actions matching upstream: 42428
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 228: 208 steps, score 696.0, destination_reached; 42636/50000 steps; actions matching upstream: 42636
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 229: 203 steps, score 693.0, destination_reached; 42839/50000 steps; actions matching upstream: 42839
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 230: 202 steps, score 690.3, destination_reached; 43041/50000 steps; actions matching upstream: 43041
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 231: 181 steps, score 687.4, destination_reached; 43222/50000 steps; actions matching upstream: 43222
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 232: 182 steps, score 705.1, destination_reached; 43404/50000 steps; actions matching upstream: 43404
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 233: 200 steps, score 686.7, destination_reached; 43604/50000 steps; actions matching upstream: 43604
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: is_collision
+episode 234: 126 steps, score 46.5, is_collision; 43730/50000 steps; actions matching upstream: 43730
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 235: 174 steps, score 700.3, destination_reached; 43904/50000 steps; actions matching upstream: 43904
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 236: 171 steps, score 687.2, destination_reached; 44075/50000 steps; actions matching upstream: 44075
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 237: 180 steps, score 692.7, destination_reached; 44255/50000 steps; actions matching upstream: 44255
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 238: 182 steps, score 676.1, destination_reached; 44437/50000 steps; actions matching upstream: 44437
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 239: 178 steps, score 707.6, destination_reached; 44615/50000 steps; actions matching upstream: 44615
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 240: 176 steps, score 688.3, destination_reached; 44791/50000 steps; actions matching upstream: 44791
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 241: 182 steps, score 701.0, destination_reached; 44973/50000 steps; actions matching upstream: 44973
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 242: 203 steps, score 687.2, destination_reached; 45176/50000 steps; actions matching upstream: 45176
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 243: 174 steps, score 676.3, destination_reached; 45350/50000 steps; actions matching upstream: 45350
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 244: 180 steps, score 698.9, destination_reached; 45530/50000 steps; actions matching upstream: 45530
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 245: 175 steps, score 685.6, destination_reached; 45705/50000 steps; actions matching upstream: 45705
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 246: 199 steps, score 697.0, destination_reached; 45904/50000 steps; actions matching upstream: 45904
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 247: 188 steps, score 712.1, destination_reached; 46092/50000 steps; actions matching upstream: 46092
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 248: 185 steps, score 699.0, destination_reached; 46277/50000 steps; actions matching upstream: 46277
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 249: 175 steps, score 649.7, destination_reached; 46452/50000 steps; actions matching upstream: 46452
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 250: 180 steps, score 682.6, destination_reached; 46632/50000 steps; actions matching upstream: 46632
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 251: 183 steps, score 698.2, destination_reached; 46815/50000 steps; actions matching upstream: 46815
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 252: 185 steps, score 695.2, destination_reached; 47000/50000 steps; actions matching upstream: 47000
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 253: 180 steps, score 708.9, destination_reached; 47180/50000 steps; actions matching upstream: 47180
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 254: 174 steps, score 680.7, destination_reached; 47354/50000 steps; actions matching upstream: 47354
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 255: 199 steps, score 695.5, destination_reached; 47553/50000 steps; actions matching upstream: 47553
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 256: 177 steps, score 668.8, destination_reached; 47730/50000 steps; actions matching upstream: 47730
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 257: 186 steps, score 715.3, destination_reached; 47916/50000 steps; actions matching upstream: 47916
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 258: 182 steps, score 706.4, destination_reached; 48098/50000 steps; actions matching upstream: 48098
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 259: 207 steps, score 711.1, destination_reached; 48305/50000 steps; actions matching upstream: 48305
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 260: 182 steps, score 711.0, destination_reached; 48487/50000 steps; actions matching upstream: 48487
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 261: 209 steps, score 525.0, destination_reached; 48696/50000 steps; actions matching upstream: 48696
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 262: 178 steps, score 689.6, destination_reached; 48874/50000 steps; actions matching upstream: 48874
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 263: 203 steps, score 699.9, destination_reached; 49077/50000 steps; actions matching upstream: 49077
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 264: 178 steps, score 707.3, destination_reached; 49255/50000 steps; actions matching upstream: 49255
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 265: 179 steps, score 690.6, destination_reached; 49434/50000 steps; actions matching upstream: 49434
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: is_collision
+episode 266: 186 steps, score 289.7, is_collision; 49620/50000 steps; actions matching upstream: 49620
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 267: 198 steps, score 703.9, destination_reached; 49818/50000 steps; actions matching upstream: 49818
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 268: 173 steps, score 698.4, destination_reached; 49991/50000 steps; actions matching upstream: 49991
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 269: 180 steps, score 707.0, destination_reached; 50171/50000 steps; actions matching upstream: 50171
+DONE: all 50171 latents and actions matched upstream's. Now run:
+python dreamerv3/eval_stats.py --logdir logdir/runner_2026-11-11_carla_lane_merge
