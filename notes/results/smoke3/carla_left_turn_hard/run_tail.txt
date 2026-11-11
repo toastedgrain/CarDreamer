@@ -1,0 +1,39 @@
+ * Serving Flask app 'car_dreamer.toolkit.monitor.monitor'
+[CARLA] Connecting to Carla server at 2000...
+ * Debug mode: off
+[31m[1mWARNING: This is a development server. Do not use it in a production deployment. Use a production WSGI server instead.[0m
+ * Running on all addresses (0.0.0.0)
+ * Running on http://127.0.0.1:9000
+ * Running on http://172.31.201.139:9000
+[33mPress CTRL+C to quit[0m
+[CARLA] Map Town03 loaded
+[CARLA] Traffic Manager Port: 8000
+task carla_left_turn_hard: steer values (-0.6, -0.2, 0.0, 0.2, 0.6)
+Encoder CNN shapes: {'birdeye_wpt': (128, 128, 3)}
+Encoder MLP shapes: {}
+Decoder CNN shapes: {'birdeye_wpt': (128, 128, 3)}
+Decoder MLP shapes: {}
+JAX devices (1): [CudaDevice(id=0)]
+Policy devices: cuda:0
+Train devices:  cuda:0
+Tracing train function.
+Optimizer model_opt has 28,280,963 variables.
+Optimizer actor_opt has 1,058,319 variables.
+Optimizer critic_opt has 1,181,439 variables.
+checkpoint ok: SHA-256 matches, all entries fit the agent, trained for 3413200 steps
+[CARLA] Reset environment
+[CARLA] Environment reset
+Tracing policy function.
+Tracing policy function.
+[CARLA] Terminal condition triggered: destination_reached
+episode 1: 186 steps, score 422.3, destination_reached; 186/500 steps; actions matching upstream: 186
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: is_collision
+episode 2: 174 steps, score 38.1, is_collision; 360/500 steps; actions matching upstream: 360
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 3: 191 steps, score 422.8, destination_reached; 551/500 steps; actions matching upstream: 551
+DONE: all 551 latents and actions matched upstream's. Now run:
+python dreamerv3/eval_stats.py --logdir logdir/runner_smoke3_carla_left_turn_hard
