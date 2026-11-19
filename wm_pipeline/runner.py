@@ -6,7 +6,7 @@ One step:
     gt     = env.ground_truth()                              Stage 1: ground truth, passed through
     x_t    = encoder.encode(obs, x_prev, a_prev, seed)       Stage 2: E
     u_nom  = planner.act(x_t, seed)                          Stage 3: pi
-    u_safe = safety_filter(u_nom, gt)                        CBF slot: the identity for now
+    u_safe = safety_filter(u_nom, gt, obs)                   CBF slot: identity, or cbf.CBFSafetyFilter
     raw, reward, done, info = env.step(u_safe.env_action)
 
 `env` can be anything with reset(), step(), route_waypoints() and ground_truth(): MockCarDreamerEnv now, a thin
@@ -100,7 +100,7 @@ def run_episode(
         step_seed = draw_seed(rng)
         x = encoder.encode(obs, x_prev, a_prev, seed=step_seed)  # Stage 2
         u_nom = planner.act(x, seed=step_seed)  # Stage 3
-        u_safe = safety_filter(u_nom, gt)  # CBF slot
+        u_safe = safety_filter(u_nom, gt, obs)  # CBF slot
         raw, reward, done, info = env.step(u_safe.env_action)
 
         flags = {flag: bool(np.any(info[flag])) for flag in TERMINAL_FLAGS if flag in info}

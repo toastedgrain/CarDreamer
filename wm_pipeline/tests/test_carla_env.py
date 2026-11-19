@@ -3,7 +3,10 @@
 The `encoder` and `planner` fixtures come from conftest.py. The real env is checked by scripts/check_carla_env.py.
 """
 
+import subprocess
 import sys
+import textwrap
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -198,6 +201,32 @@ def test_make_carla_env_passes_the_port_and_ignores_the_callers_command_line(mon
     monkeypatch.setattr(sys, "argv", ["some_script.py", "--checkpoint", "x.ckpt"])
     assert isinstance(make_carla_env("carla_right_turn_hard", carla_port=2005), CarDreamerEnvAdapter)
     assert calls == [("carla_right_turn_hard", ["--env.world.carla_port", "2005"])]
+
+
+@pytest.mark.parametrize(
+    "body, code, stderr",
+    [
+        ("pass", 0, ""),
+        ("raise SystemExit('bad input')", 1, "bad input"),
+        ("raise SystemExit(2)", 2, ""),
+        ("raise RuntimeError('boom')", 1, "RuntimeError: boom"),
+    ],
+)
+def test_run_then_exit_ends_the_process_despite_a_never_ending_thread(body, code, stderr):
+    script = textwrap.dedent(
+        f"""
+        import threading, time
+        from wm_pipeline.carla_env import run_then_exit
+        threading.Thread(target=lambda: time.sleep(3600)).start()  # non-daemon, like CarDreamer's monitor server
+        def main():
+            {body}
+        run_then_exit(main)
+        """
+    )
+    repo_root = Path(__file__).resolve().parents[2]
+    result = subprocess.run([sys.executable, "-c", script], cwd=repo_root, capture_output=True, text=True, timeout=60)
+    assert result.returncode == code
+    assert stderr in result.stderr
 
 
 def test_runner_drives_an_episode_through_the_adapter(encoder, planner):

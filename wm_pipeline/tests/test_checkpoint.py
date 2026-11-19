@@ -31,7 +31,8 @@ def test_every_pretrained_task_gives_the_agent_build_agent_makes():
     """build_agent hard-codes one set of spaces for all these tasks; check tasks.yaml agrees for each of them."""
     tasks = yaml.YAML(typ="safe").load((REPO_ROOT / "car_dreamer" / "configs" / "tasks.yaml").read_text())
     for task, (file_name, sha256) in PRETRAINED_CHECKPOINTS.items():
-        assert tasks[task]["env"]["observation.enabled"] == ["camera", "collision", "birdeye_wpt"], task
+        # Overtake has no camera; build_agent's camera entry is never read (only birdeye_wpt is encoded).
+        assert set(tasks[task]["env"]["observation.enabled"]) in ({"camera", "collision", BEV_KEY}, {"collision", BEV_KEY}), task
         assert tasks[task]["env"].get("action", {}).get("discrete", True), task  # common.yaml: discrete: True
         assert tasks[task]["dreamerv3"]["encoder.cnn_keys"] == BEV_KEY, task
         assert tasks[task]["dreamerv3"]["decoder.cnn_keys"] == BEV_KEY, task

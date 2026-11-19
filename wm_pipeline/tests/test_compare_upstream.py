@@ -14,7 +14,16 @@ import numpy as np
 import pytest
 
 from wm_pipeline.actions import Action
-from wm_pipeline.compare_upstream import MEAN_KEYS, SUM_KEYS, RecordingEnv, UpstreamShadow, episode_metrics, run_comparison
+from wm_pipeline.cbf import CBFSafetyFilter, EgoModel
+from wm_pipeline.compare_upstream import (
+    MEAN_KEYS,
+    SUM_KEYS,
+    RecordingEnv,
+    UpstreamShadow,
+    episode_metrics,
+    run_comparison,
+    run_with_safety_filter,
+)
 from wm_pipeline.mock_env import MockCarDreamerEnv
 from wm_pipeline.runner import run_episode
 
@@ -154,3 +163,20 @@ def test_run_comparison_refuses_to_mix_with_an_earlier_run(agent, encoder, plann
     with pytest.raises(FileExistsError):
         run_comparison(EnvWithStatsInfo(seed=0, episode_length=4), agent, encoder, planner, metrics_path, steps=4)
     assert metrics_path.read_text() == "{}\n"
+
+
+def test_run_with_a_safety_filter_writes_what_eval_stats_reads_plus_the_filters_summary(encoder, planner, tmp_path, monkeypatch, capsys):
+    cbf = CBFSafetyFilter(EgoModel(accel={-2.0: -5.0, 0.0: -0.3, 2.0: 2.5}, brake_backup=-4.0, go_backup=2.0, yaw_rate_gain=0.45))
+    metrics_path = tmp_path / "metrics.jsonl"
+    totals = run_with_safety_filter(EnvWithStatsInfo(seed=0, episode_length=4), encoder, planner, cbf, metrics_path, steps=7)
+    lines = [json.loads(line) for line in metrics_path.read_text().splitlines()]
+    assert totals["steps"] == 8 and totals["episodes"] == 2  # whole episodes, until at least 7 steps
+    assert totals["overridden_steps"] == sum(line["filter/overridden_steps"] for line in lines)
+    assert all(line["filter/overridden_steps"] == line["cbf/overridden_steps"] for line in lines)
+    assert all("cbf/infeasible_steps" in line and "cbf/min_h_car" in line for line in lines)
+
+    capsys.readouterr()
+    _load_upstream_eval_stats(monkeypatch).main(SimpleNamespace(logdir=str(tmp_path), distance=None))
+    assert "Number of Episodes: 2" in capsys.readouterr().out  # the extra keys don't disturb upstream's tool
+    with pytest.raises(FileExistsError):
+        run_with_safety_filter(EnvWithStatsInfo(seed=0), encoder, planner, cbf, metrics_path, steps=4)

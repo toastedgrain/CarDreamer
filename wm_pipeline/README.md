@@ -31,13 +31,16 @@ Nothing in this folder is upstream CarDreamer code, and upstream folders (`car_d
 | `scripts/check_checkpoint.py` | one-off check of a real checkpoint on the CPU + "dream" figure (not part of the package: no `__init__.py`) | B-prep | done |
 | `encoder.py` | Stage 2: E(O_t, l) → x_t via DreamerV3 encoder + RSSM posterior; `LatentState` (deter, stoch, logit) | 5 | done |
 | `planner.py` | Stage 3: `act` (actor π → u_nom) and `imagine` (dynamics D + decoder + reward head R, open loop) | 6 | done |
-| `safety_filter.py` | u_nom → u_safe; identity now, CBF later | 6 | done |
+| `safety_filter.py` | the slot u_safe = filter(u_nom, gt, obs); `identity_filter` (the without-CBF baseline) | 6, 12 | done |
+| `cbf.py` | Stage 4: `CBFSafetyFilter`, argmin over the 15 actions of ‖u − u_nom‖² s.t. discrete-time CBF conditions for cars (`h_car`, brake/go backups) and the road corridor (`h_road`); explained in `notes/cbf_design.md` | 12 | done, tested on the laptop only |
+| `cbf_calibration.py` | `fit_ego_model`: the accelerations and steering gain the CBF needs, measured from recorded episodes | 12 | done, tested on synthetic episodes |
+| `scripts/calibrate_cbf.py` | lab PC: drives a task's episodes without a filter and saves the fitted ego model to `logdir/cbf_model_<task>.json` | 12 | not yet run on CARLA |
 | `runner.py` | `run_episode`: the control loop that wires the stages to `env.step()`, with per-step records | 6 | done |
 | `carla_env.py` | the real CarDreamer env behind the mock's interface: `route_waypoints()` and `ground_truth()`, with `reset`/`step` passed straight through; `action_config` holds the task's own steer values | 9 | done, checked on CARLA (right turn) |
 | `scripts/check_carla_env.py` | one-off check of the adapter on a running CARLA server, without any model (`--task`) | 9 | done |
 | `compare_upstream.py` | Step 9's comparison: `UpstreamShadow` checks every latent and action against upstream's policy; `episode_metrics` writes the `metrics.jsonl` that upstream's `eval_stats.py` reads | 9 | done, checked on CARLA |
-| `scripts/run_carla_eval.py` | runs our pipeline on CARLA with a pretrained checkpoint, using `compare_upstream.py`; `--task` picks right turn hard, left turn hard, lane merge or navigation | 9, 11 | done; other tasks not yet run on CARLA |
-| `scripts/eval_and_push.sh` | lab PC: runs `run_carla_eval.py` on several tasks in a row and commits + pushes each task's results to `notes/results/<tag>/<task>/` as it finishes | 11 | tested on the laptop with fake runs and remotes only |
+| `scripts/run_carla_eval.py` | runs our pipeline on CARLA with a pretrained checkpoint (`--task`: right turn hard, left turn hard, lane merge, navigation, overtake); no filter = every action checked against upstream (`run_comparison`), `--safety-filter cbf` = the CBF in the loop (`run_with_safety_filter`, no upstream check) | 9, 11, 12 | done; CBF and overtake not yet run on CARLA |
+| `scripts/eval_and_push.sh` | lab PC: runs `run_carla_eval.py` on several tasks in a row (`--eval-args` passes flags through) and commits + pushes each task's results to `notes/results/<tag>/<task>/` as it finishes | 11, 12 | done, run on the lab PC with `--no-push` |
 | `real_vs_imagined.py` | Step 10: `RecordingEncoder` keeps an episode's BEVs and latents; `compare_with_imagination` imagines H steps from one of them under the executed actions and lines the result up with the real BEVs | 10 | done, checked on CARLA |
 | `figures.py` | `write_png` (standard library only) and the labeled real-vs-imagined figure (matplotlib), saved under 500 KB for GitHub | 10 | done |
 | `scripts/real_vs_imagined.py` | drives one CARLA episode and saves the real-vs-imagined figure, with per-step pixel errors | 10 | done |

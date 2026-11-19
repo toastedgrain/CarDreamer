@@ -9,6 +9,7 @@ Nothing in this folder is upstream CarDreamer code; the project brief is in `../
 | `codebase_walkthrough.md` | one `step()` of `carla_right_turn_hard`: config → env → observer → BEV → reward → termination | 2 |
 | `stages_1_3.md` | each stage 1–3 module: inputs/outputs/shapes, and how it maps to (O_t, l), E, D, R, π, C, u_nom; measured shapes and parameter counts; open questions for the mentor | 7 |
 | `figures/right_turn_hard_dream.png` | the trained world model "dreaming" 3 s of the right turn while its actor drives (every 3rd imagined frame) | Phase B prep |
+| `cbf_design.md` | Stage 4, the CBF safety filter: the safe set {cars, road boundaries}, `h_car` and `h_road`, the discrete-time CBF condition, the 15-action argmin, the calibration step, and where each piece comes from in the three papers | 12 |
 
 ## Repo layout and git
 - The clone lives in WSL at `~/projects/CarDreamer` (Linux filesystem: fast for Python, and OneDrive never touches `.git`).
@@ -218,3 +219,24 @@ Nothing in this folder is upstream CarDreamer code; the project brief is in `../
   3. Success differs from the paper by task, in both directions, and training length doesn't explain it. The evaluation setup (CARLA build, or the paper's exact protocol) is the likely cause. That's an open question, not a bug.
 - **Where the results are:** committed on the lab machine in `notes/results/2026-11-11/<task>/` (`eval_stats.txt`, `metrics.jsonl`, `run_tail.txt`). Not pushed yet: the lab's Windows git is signed in to another person's GitHub account. Full logs are in `logdir/runner_2026-11-11_<task>.log` (gitignored).
 - **Verify,** on the lab machine from the repo root: `bash wm_pipeline/scripts/eval_and_push.sh --no-push --tag <new tag>`, then `cat notes/results/<tag>/*/eval_stats.txt`. New traffic gives slightly different numbers. On the laptop, `.venv/bin/pytest wm_pipeline -q` gives 104 passed.
+
+### Step 12: the CBF safety filter, and overtake support (2026-11-19; laptop only so far)
+- **Goal:** 0 collisions on `carla_left_turn_hard` (4.22% with the policy alone, Step 11), using the mentor's safe set {cars, road boundaries}. Also run the pipeline on `carla_overtake` as a test of a new task.
+- **What was built** (design and the papers behind each choice: `cbf_design.md`):
+  - `wm_pipeline/cbf.py`: `CBFSafetyFilter`. At every step it picks u_safe = argmin over the 15 discrete actions of ‖u − u_nom‖², subject to the discrete-time CBF condition h(x_{k+1}) ≥ (1 − γ) h(x_k) for two barriers:
+    - `h_car`: the clearance to every other car over the next 3 s, under the better of two backups (brake to a stop, or keep accelerating along the route), minus a 0.5 m margin. Other cars are predicted at constant velocity.
+    - `h_road`: 2.5 m minus the distance from the route of the point the ego reaches in 0.5 s.
+    - If nothing passes both, the road condition is dropped; if nothing passes the car condition, the action with the largest `h_car` is taken. Each case is counted per episode (`cbf/*` keys in `metrics.jsonl`).
+  - The filter reads the simulator's ground truth (every car's position, velocity, heading and outline) and the route. The world model never sees it. The runner gives the world model the executed action (`a_prev = u_safe`).
+  - `wm_pipeline/cbf_calibration.py` + `scripts/calibrate_cbf.py`: measure how CARLA's car responds to each acc command and to steering (CarDreamer's commands are pedal and steering positions, not accelerations), and save them as `logdir/cbf_model_<task>.json`. The CBF needs this file.
+  - `run_carla_eval.py --safety-filter cbf`, with a `--cbf-<setting>` flag per tunable number. It writes `run_config.json` with every setting used. `eval_and_push.sh --eval-args "..."` passes the flags through.
+  - `carla_overtake` added to `PRETRAINED_CHECKPOINTS` (SHA-256 from Hugging Face). Overtake has no camera observation; nothing in our code reads the camera.
+  - `run_then_exit` (`carla_env.py`) now ends every script that creates a CarDreamer env, so none of them hangs on the monitor thread.
+- **Tested on the laptop** (`wm_pipeline/tests/test_cbf.py`, with the filter's own models standing in for CARLA). Each scenario crashes without the filter and doesn't with it:
+  - a stopped car ahead while the policy keeps accelerating: the ego stops behind it, only the acc command changed;
+  - a car crossing the route: the ego waits, then goes;
+  - the ego's front already in a crossing lane while the policy brakes: the CBF overrules the brake and drives clear;
+  - the policy steering off the road: 8.8 m from the route without the filter, at most 2.35 m with it (corridor 2.5 m);
+  - plus: all 15 actions pass unchanged when nothing is near, the calibration recovers known dynamics, and the summary resets per episode.
+- **Not tested yet:** anything on CARLA. The open questions are how well "other cars keep their velocity" holds at the junction, and whether waiting for gaps turns collisions into timeouts. Also, with the CBF on there is no upstream check, since a changed action takes the car where upstream's policy never drove.
+- **Verify** on the laptop: `.venv/bin/pytest wm_pipeline -q` gives 139 passed.

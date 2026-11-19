@@ -9,10 +9,12 @@
 # Options: --tasks "a b c"  (default: carla_left_turn_hard carla_lane_merge carla_navigation)
 #          --steps N        (default 50000, upstream's eval length)    --tag NAME (default: today's date)
 #          --port N         (default 2000)                             --no-push  (commit only)
+#          --eval-args "..."  extra flags for run_carla_eval.py, e.g. "--safety-filter cbf" for the CBF
 #
 # Each task's results go to notes/results/<tag>/<task>/:
 #   metrics.jsonl    one line per episode, what upstream's eval_stats.py reads
 #   eval_stats.txt   eval_stats.py's summary (success, collisions, speed, ...)
+#   run_config.json  the task, checkpoint, filter and CBF settings the run used
 #   run_tail.txt     the last 200 lines the run printed (the whole log stays in logdir/; .txt because .gitignore
 #                    ignores *.log, and `git add` would skip it without a word)
 #
@@ -31,6 +33,7 @@ STEPS=50000
 TAG=$(date +%F)
 PORT=2000
 PUSH=1
+EVAL_ARGS=""
 PYTHON=${PYTHON:-.venv/bin/python}
 WIN_GIT=${WIN_GIT:-git.exe}
 MIRROR=${MIRROR:-/mnt/c/Users/Researcher/CarDreamer.git}
@@ -46,6 +49,7 @@ while [ $# -gt 0 ]; do
     --tag) TAG=$2; shift 2 ;;
     --port) PORT=$2; shift 2 ;;
     --no-push) PUSH=0; shift ;;
+    --eval-args) EVAL_ARGS=$2; shift 2 ;;
     -h | --help) usage ;;
     *) echo "unknown option: $1" >&2; usage 2 ;;
   esac
@@ -74,6 +78,18 @@ for task in sys.argv[1:]:
         sys.exit(f"no checkpoint at {path}: download it first")
 ' $TASKS || fail "the task and checkpoint check failed (see above)"
 
+# With the CBF and no --cbf-model, each task needs the ego model calibrate_cbf.py saves by default.
+case " $EVAL_ARGS " in
+  *" --safety-filter cbf "*)
+    case " $EVAL_ARGS " in
+      *" --cbf-model "*) ;;
+      *) for task in $TASKS; do
+           [ -f "logdir/cbf_model_${task}.json" ] ||
+             fail "no CBF ego model for $task: run  PYTHONPATH=. python wm_pipeline/scripts/calibrate_cbf.py --task $task  first"
+         done ;;
+    esac ;;
+esac
+
 "$PYTHON" -c '
 import sys, carla
 client = carla.Client("127.0.0.1", int(sys.argv[1]))
@@ -92,7 +108,7 @@ fi
 
 # ---- Runs ----
 commit_and_push() {  # $1 = task, $2 = the run's exit status
-  local subject="Eval results: $1, $STEPS steps ($TAG)"
+  local subject="Eval results: $1, $STEPS steps ($TAG)${EVAL_ARGS:+, $EVAL_ARGS}"
   [ "$2" = 0 ] || subject="$subject, run stopped with an error"
   git add "notes/results/$TAG/$1"
   git commit -q -m "$subject" || { echo "WARNING: nothing to commit for $1"; return 0; }
@@ -111,10 +127,12 @@ for task in $TASKS; do
   out="notes/results/$TAG/$task"
   mkdir -p "$out"
   echo "===== $task: $STEPS steps; results will be in $out"
+  # $EVAL_ARGS is unquoted on purpose, so "--safety-filter cbf --cbf-margin 1.0" becomes separate flags.
   PYTHONPATH=. "$PYTHON" -u wm_pipeline/scripts/run_carla_eval.py --task "$task" --steps "$STEPS" --port "$PORT" \
-    --logdir "$logdir" 2>&1 | tee "$logdir.log"
+    --logdir "$logdir" $EVAL_ARGS 2>&1 | tee "$logdir.log"
   status=${PIPESTATUS[0]}
   tail -n 200 "$logdir.log" > "$out/run_tail.txt"
+  [ -f "$logdir/run_config.json" ] && cp "$logdir/run_config.json" "$out/"
   if [ -s "$logdir/metrics.jsonl" ]; then  # missing if the run failed before finishing an episode
     cp "$logdir/metrics.jsonl" "$out/"
     "$PYTHON" dreamerv3/eval_stats.py --logdir "$logdir" > "$out/eval_stats.txt" 2>&1

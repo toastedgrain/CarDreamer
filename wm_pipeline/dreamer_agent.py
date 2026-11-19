@@ -33,6 +33,7 @@ PRETRAINED_CHECKPOINTS = {
     "carla_left_turn_hard": ("left_turn_hard.ckpt", "72e5fc2639f3e72ba946b2ba1632981d6f3df3255b5cb06271aa8cb4ae677774"),
     "carla_lane_merge": ("lane_merge.ckpt", "2419c65472c770d34cbe26c8feb6983abe46f5d7ac25ea3810575cc1ab8cfc3b"),
     "carla_navigation": ("navigation.ckpt", "d33728c22dc694a44538cf0400643b68ab2539d5d392e20ba167faea23585611"),
+    "carla_overtake": ("overtake.ckpt", "123525828488d596e80dad0fad0681767cec937adcc04bf0d5aa8ee972aa8058"),
 }
 RIGHT_TURN_HARD_SHA256 = PRETRAINED_CHECKPOINTS["carla_right_turn_hard"][1]
 CHECKPOINT_DIR = pathlib.Path("~/checkpoints/cardreamer")  # where we keep them, outside the repo (CLAUDE.md section 4)
@@ -88,9 +89,10 @@ def build_agent(config):
     PRETRAINED_CHECKPOINTS (discrete actions). Its weights are randomly initialized; Phase B loads a checkpoint into it.
     """
     dreamerv3, embodied, _ = import_dreamerv3()
-    # The spaces dreamerv3/embodied/envs/from_gym.py:27-48 produces from those envs. They are the same for all of them:
-    # each observes [camera, collision, birdeye_wpt] and has 3 x 5 = 15 discrete actions (only the steer values differ,
-    # and the agent never sees those).
+    # The spaces dreamerv3/embodied/envs/from_gym.py:27-48 produces from those envs. Each has 3 x 5 = 15 discrete
+    # actions (only the steer values differ, and the agent never sees those) and observes collision and birdeye_wpt;
+    # all but overtake also a camera image. The encoder and decoder only read birdeye_wpt (cnn_keys in tasks.yaml, no
+    # MLP keys), so the camera entry changes no weight and no computation for overtake.
     obs_space = {
         BEV_KEY: embodied.Space(np.uint8, BEV_SHAPE),
         "camera": embodied.Space(np.uint8, (128, 128, 3)),
@@ -173,6 +175,21 @@ def load_checkpoint(agent, path, sha256: Optional[str] = None) -> dict:
 
     agent.load(saved)  # upstream's JAXAgent.load (jaxagent.py:109-114)
     return {k: v for k, v in data.items() if k != "agent"}
+
+
+def pretrained_checkpoint(task: str, checkpoint=None) -> pathlib.Path:
+    """The checkpoint file for `task`: `checkpoint` if given, else the task's file in CHECKPOINT_DIR."""
+    return pathlib.Path(checkpoint or CHECKPOINT_DIR / PRETRAINED_CHECKPOINTS[task][0]).expanduser()
+
+
+def load_pretrained_agent(task: str, checkpoint=None, sha256: Optional[str] = None):
+    """
+    A `small` agent with upstream's defaults (GPU, float16) and `task`'s pretrained weights, checked against the
+    SHA-256 Hugging Face publishes unless `sha256` says otherwise. Returns (agent, the checkpoint's other entries).
+    """
+    agent = build_agent(make_config("small"))
+    extras = load_checkpoint(agent, pretrained_checkpoint(task, checkpoint), sha256=sha256 or PRETRAINED_CHECKPOINTS[task][1])
+    return agent, extras
 
 
 def draw_seed(rng: np.random.Generator) -> np.int64:

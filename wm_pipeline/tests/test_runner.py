@@ -44,16 +44,29 @@ class RecordingEncoder:
         return self.inner.encode(obs, prev, prev_action, seed=seed)
 
 
-def always_brake(u_nom, gt):
+def always_brake(u_nom, gt, obs):
     """A stand-in for a CBF that intervenes at every step."""
     return BRAKE
 
 
 def test_identity_filter_returns_the_nominal_action_unchanged():
     env = MockCarDreamerEnv(seed=0)
-    env.reset()
+    obs = make_observation(env.reset(), env.route_waypoints())
     u_nom = Action.from_index(10)
-    assert identity_filter(u_nom, env.ground_truth()) is u_nom
+    assert identity_filter(u_nom, env.ground_truth(), obs) is u_nom
+    assert identity_filter(u_nom, env.ground_truth()) is u_nom  # obs is optional for callers without one
+
+
+def test_the_filter_sees_the_same_observation_the_encoder_does(encoder, planner):
+    seen = []
+
+    def spy(u_nom, gt, obs):
+        seen.append((gt.timestep, obs.instruction.waypoints.shape))
+        return u_nom
+
+    run_episode(MockCarDreamerEnv(seed=0, episode_length=3), encoder, planner, safety_filter=spy)
+    assert [t for t, _ in seen] == [0, 1, 2]
+    assert all(n > 0 and columns == 3 for _, (n, columns) in seen)  # the route: (x, y, yaw) rows
 
 
 def test_episode_with_the_identity_filter_runs_to_the_end(encoder, planner):

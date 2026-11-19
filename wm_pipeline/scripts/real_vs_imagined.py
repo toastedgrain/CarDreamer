@@ -15,7 +15,7 @@ import argparse
 import warnings
 from pathlib import Path
 
-from wm_pipeline.carla_env import make_carla_env
+from wm_pipeline.carla_env import make_carla_env, run_then_exit
 from wm_pipeline.dreamer_agent import RIGHT_TURN_HARD_SHA256, avoid_rtx5080_compile_crash, build_agent, load_checkpoint, make_config
 from wm_pipeline.encoder import DreamerEncoder
 from wm_pipeline.figures import real_vs_imagined_figure, save_figure
@@ -75,4 +75,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    run_then_exit(main)  # CarDreamer's monitor thread would otherwise keep the script from exiting

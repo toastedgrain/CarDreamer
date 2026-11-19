@@ -6,6 +6,8 @@ UpstreamShadow      runs upstream's agent.policy next to our encoder and planner
 episode_metrics     the per-episode numbers upstream's eval.py logs, as one metrics.jsonl line, so that upstream's own
                     eval_stats.py computes the results of both runs.
 run_comparison      drives episodes with our pipeline, doing both.
+run_with_safety_filter  the same episodes and metrics.jsonl with a safety filter such as the CBF in the loop, and
+                    without the upstream check, which can't hold once the filter changes actions.
 """
 
 import copy
@@ -142,3 +144,33 @@ def run_comparison(env, agent, encoder, planner, metrics_path: pathlib.Path, ste
             f.flush()
             print(f"episode {n_episodes}: {log.length} steps, score {log.total_reward:.1f}, {log.terminal_reason}; {total}/{steps} steps; actions matching upstream: {shadow.n_checked}", flush=True)
     return shadow.n_checked
+
+
+def run_with_safety_filter(env, encoder, planner, safety_filter, metrics_path: pathlib.Path, steps: int, seed: int = 0) -> Dict[str, int]:
+    """
+    Drive whole episodes with our pipeline and a safety filter until at least `steps` env steps have run, writing the
+    same metrics.jsonl as run_comparison, so upstream's eval_stats.py scores both. There is no upstream check here:
+    once the filter changes an action, the car is somewhere upstream's policy never drove it, so the two can't match.
+
+    If the filter has an episode_summary() (cbf.CBFSafetyFilter does), its values are added to each episode's line.
+    :return: totals over the run: steps, episodes, and steps where the filter changed the action.
+    """
+    recording = RecordingEnv(env)
+    rng = np.random.default_rng(seed)
+    metrics_path = pathlib.Path(metrics_path)
+    metrics_path.parent.mkdir(parents=True, exist_ok=True)
+    totals = {"steps": 0, "episodes": 0, "overridden_steps": 0}
+    summary = getattr(safety_filter, "episode_summary", None)
+    with metrics_path.open("x") as f:
+        while totals["steps"] < steps:
+            log = run_episode(recording, encoder, planner, safety_filter, seed=rng)
+            totals["steps"] += log.length
+            totals["episodes"] += 1
+            totals["overridden_steps"] += log.n_filtered
+            line = {"step": totals["steps"], **episode_metrics(log, recording.infos), "filter/overridden_steps": log.n_filtered}
+            if summary is not None:
+                line.update(summary())
+            f.write(json.dumps(line) + "\n")
+            f.flush()
+            print(f"episode {totals['episodes']}: {log.length} steps, score {log.total_reward:.1f}, {log.terminal_reason}; {totals['steps']}/{steps} steps; filter changed {log.n_filtered} actions", flush=True)
+    return totals

@@ -80,6 +80,33 @@ class CarDreamerEnvAdapter:
             raise RuntimeError("call reset() first")
 
 
+def run_then_exit(main) -> None:
+    """
+    Run a script's main() and end the process with its exit code. CarDreamer's env starts its monitor web server in a
+    non-daemon thread that never ends (car_dreamer/toolkit/monitor/monitor.py:17), so a normal exit would wait on it
+    forever, after success and errors alike. Files a script writes must be closed before main() returns.
+    """
+    import os
+    import sys
+    import traceback
+
+    try:
+        main()
+        code = 0
+    except SystemExit as e:  # argparse errors, --help, and SystemExit("message")
+        if e.code is None or isinstance(e.code, int):
+            code = e.code or 0
+        else:
+            print(e.code, file=sys.stderr)  # what Python itself would print for SystemExit("message")
+            code = 1
+    except BaseException:  # includes Ctrl+C
+        traceback.print_exc()
+        code = 1
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(code)
+
+
 def make_carla_env(task_name: str = "carla_right_turn_hard", carla_port: int = 2000) -> CarDreamerEnvAdapter:
     """Create a task on a CARLA server that is already running. Needs the `carla` and `car_dreamer` packages."""
     import car_dreamer

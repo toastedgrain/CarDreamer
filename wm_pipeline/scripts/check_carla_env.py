@@ -14,16 +14,18 @@ import argparse
 import numpy as np
 
 from wm_pipeline.actions import decode_action
-from wm_pipeline.carla_env import make_carla_env
+from wm_pipeline.carla_env import make_carla_env, run_then_exit
 from wm_pipeline.observation import make_observation
 
 ACCELERATE_STRAIGHT = 12  # index 12 = 5 * 2 + 2: discrete_acc[2] = +2, discrete_steer[2] = 0 in every task's steer set
-# Each task's lane_start_point in tasks.yaml (the x, y part). Navigation spawns the ego at a random point instead.
+# Each task's lane_start_point in tasks.yaml (the x, y part). Navigation spawns the ego at a random point, and
+# overtake behind a slow car in a randomly chosen lane (carla_overtake_env.py:31-38), so they have none.
 START_XY = {
     "carla_right_turn_hard": (-33.8, -135.1),
     "carla_left_turn_hard": (6.0, -101.0),
     "carla_lane_merge": (49.4, 141.4),
     "carla_navigation": None,
+    "carla_overtake": None,
 }
 N_STEPS = 20
 
@@ -77,4 +79,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    run_then_exit(main)  # CarDreamer's monitor thread would otherwise keep the script from exiting
