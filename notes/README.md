@@ -239,4 +239,10 @@ Nothing in this folder is upstream CarDreamer code; the project brief is in `../
   - the policy steering off the road: 8.8 m from the route without the filter, at most 2.35 m with it (corridor 2.5 m);
   - plus: all 15 actions pass unchanged when nothing is near, the calibration recovers known dynamics, and the summary resets per episode.
 - **Not tested yet:** anything on CARLA. The open questions are how well "other cars keep their velocity" holds at the junction, and whether waiting for gaps turns collisions into timeouts. Also, with the CBF on there is no upstream check, since a changed action takes the car where upstream's policy never drove.
-- **Verify** on the laptop: `.venv/bin/pytest wm_pipeline -q` gives 139 passed.
+- **First lab run of the calibration (2026-12-02): the fit failed.** All 10 episodes drove (9 reached the destination, 1 collided), then the fit stopped: cautious braking −0.59 m/s², cautious accelerating −0.75 m/s² (accelerating should be positive).
+  - **What it means:** in over a fifth of the steps with the accelerate command, the car was slowing down. The fit assumes a command takes full effect within the same 0.1 s step, and on CARLA that isn't so.
+  - **Suspected cause, not confirmed:** the car answers late (or ramps up), while the policy switches pedals often, so a step's speed change belongs to an earlier command. In a simulation, a one-step delay makes the fit fail with wrong signs, and an instant response doesn't.
+  - **Why the laptop tests missed it:** their synthetic car answers instantly, the same assumption the fit makes.
+  - **What it affects:** the CBF's own one-step prediction makes this assumption too, so the filter may need to change, not only the fit. No CBF run on CARLA until this is settled.
+  - **Next:** `calibrate_cbf.py` now first drives two pedal tests (fixed commands, no policy), prints the response by delay and by how long a command is held, and saves every step to `logdir/cbf_calibration_<task>_<time>.csv` before fitting.
+- **Verify** on the laptop: `.venv/bin/pytest wm_pipeline -q`.

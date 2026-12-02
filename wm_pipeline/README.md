@@ -34,7 +34,7 @@ Nothing in this folder is upstream CarDreamer code, and upstream folders (`car_d
 | `safety_filter.py` | the slot u_safe = filter(u_nom, gt, obs); `identity_filter` (the without-CBF baseline) | 6, 12 | done |
 | `cbf.py` | Stage 4: `CBFSafetyFilter`, argmin over the 15 actions of ‖u − u_nom‖² s.t. discrete-time CBF conditions for cars (`h_car`, brake/go backups) and the road corridor (`h_road`); explained in `notes/cbf_design.md` | 12 | done, tested on the laptop only |
 | `cbf_calibration.py` | `fit_ego_model`: the accelerations and steering gain the CBF needs, measured from recorded episodes | 12 | done, tested on synthetic episodes |
-| `scripts/calibrate_cbf.py` | lab PC: drives a task's episodes without a filter and saves the fitted ego model to `logdir/cbf_model_<task>.json` | 12 | not yet run on CARLA |
+| `scripts/calibrate_cbf.py` | lab PC: drives a task's episodes without a filter and saves the fitted ego model to `logdir/cbf_model_<task>.json`; also prints when and how strongly the car answers each command, and saves the raw steps | 12 | first CARLA run: the fit failed, being diagnosed (notes, Step 12) |
 | `runner.py` | `run_episode`: the control loop that wires the stages to `env.step()`, with per-step records | 6 | done |
 | `carla_env.py` | the real CarDreamer env behind the mock's interface: `route_waypoints()` and `ground_truth()`, with `reset`/`step` passed straight through; `action_config` holds the task's own steer values | 9 | done, checked on CARLA (right turn) |
 | `scripts/check_carla_env.py` | one-off check of the adapter on a running CARLA server, without any model (`--task`) | 9 | done |

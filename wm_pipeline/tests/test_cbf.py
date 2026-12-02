@@ -4,6 +4,7 @@ The closed-loop tests move the ego with the filter's own EgoModel and the other 
 check the filter's logic (never letting its model reach a collision or leave the corridor), not CARLA's physics.
 """
 
+import csv
 import math
 
 import numpy as np
@@ -11,7 +12,7 @@ import pytest
 
 from wm_pipeline.actions import Action, ActionConfig
 from wm_pipeline.cbf import CBFConfig, CBFSafetyFilter, EgoModel, covering_circles, distance_to_polyline, footprint
-from wm_pipeline.cbf_calibration import RouteOffsetRecorder, fit_ego_model
+from wm_pipeline.cbf_calibration import RouteOffsetRecorder, drive_fixed_commands, fit_ego_model, response_report, save_steps_csv
 from wm_pipeline.mock_env import MockCarDreamerEnv
 from wm_pipeline.observation import GroundTruthState, Observation, RouteInstruction, VehicleState
 from wm_pipeline.runner import EpisodeLog, StepRecord, run_episode
@@ -179,18 +180,23 @@ def test_ego_model_round_trips_through_json(tmp_path):
         MODEL.acceleration(1.0)
 
 
-def _synthetic_logs(true_accel, gain, n_episodes=4, steps=150, seed=0):
-    """Episodes whose speed and yaw follow known dynamics (plus noise), recorded the way run_episode records them."""
+def _synthetic_logs(true_accel, gain, n_episodes=4, steps=150, seed=0, delay=0):
+    """
+    Episodes whose speed and yaw follow known dynamics (plus noise), recorded the way run_episode records them.
+    With `delay` > 0 an acc command only acts that many steps after it was given (coasting until then).
+    """
     rng = np.random.default_rng(seed)
     logs = []
     for _ in range(n_episodes):
-        v, yaw, records = 3.0, 0.0, []
+        v, yaw, records, commands = 3.0, 0.0, [], [0.0] * delay
         for t in range(steps):
             u = Action.from_index(int(rng.integers(15)), ACTIONS)
             ego = car(0, 0.0, 0.0, math.degrees(yaw), v)
             records.append(StepRecord(t=t, gt=GroundTruthState(timestep=t, ego=ego, others=()), u_nom=u, u_safe=u, reward=0.0, done=False, flags={}))
             yaw += gain * v * u.steer * DT
-            v = min(max(v + (true_accel[u.acc] + rng.normal(0, 0.1)) * DT, 0.0), 10.0)
+            commands.append(u.acc)
+            acting = commands[-1 - delay]
+            v = min(max(v + (true_accel[acting] + rng.normal(0, 0.1)) * DT, 0.0), 10.0)
         logs.append(EpisodeLog(steps=tuple(records)))
     return logs
 
@@ -209,6 +215,85 @@ def test_calibration_recovers_known_dynamics():
 def test_calibration_refuses_too_little_data():
     with pytest.raises(ValueError, match="more episodes"):
         fit_ego_model(_synthetic_logs({-2.0: -5.0, 0.0: -0.4, 2.0: 2.0}, gain=0.4, n_episodes=1, steps=20))
+
+
+def test_calibration_says_the_response_is_wrong_when_the_car_responds_late():
+    # What the lab run hit on 2026-12-02: more episodes would not have helped, so the message must not ask for them.
+    with pytest.raises(ValueError, match="response report") as error:
+        fit_ego_model(_synthetic_logs({-2.0: -5.0, 0.0: -0.4, 2.0: 2.0}, gain=0.4, delay=1))
+    assert "more episodes" not in str(error.value)
+
+
+@pytest.mark.parametrize("delay", [0, 1, 2])
+def test_response_report_finds_how_late_the_car_responds(delay):
+    report = response_report(_synthetic_logs({-2.0: -2.0, 0.0: -0.4, 2.0: 2.0}, gain=0.4, n_episodes=8, delay=delay))
+    assert report["best_lag"] == delay
+    # The true accelerations appear at that lag ...
+    assert report["lags"][delay]["median"][2.0] == pytest.approx(2.0, abs=0.15)
+    assert report["lags"][delay]["median"][-2.0] == pytest.approx(-2.0, abs=0.15)
+    # ... where the command explains nearly all of the acceleration, and hardly any of it one step further on.
+    assert report["lags"][delay]["r2"] > 0.9 > 0.2 > report["lags"][delay + 1]["r2"]
+
+
+def test_response_report_shows_the_change_while_a_command_is_held():
+    # One long hold per command with a 2-step delay: steps 0 and 1 still coast, from step 2 on the command acts.
+    env = LateCar(delay=2)
+    log = drive_fixed_commands(env, [(2.0, 6), (-2.0, 6)])
+    held = response_report([log])["held"][2.0]
+    assert [held[n]["median"] for n in range(5)] == pytest.approx([0.0, 0.0, 2.0, 2.0, 2.0])
+
+
+def test_response_report_ignores_braking_while_already_stopped():
+    # Braking from 5 m/s at 2 m/s^2 ends above 0.5 m/s, then a car that stays stopped for longer than it braked.
+    log = drive_fixed_commands(LateCar(delay=0, stop_at_zero=True), [(-2.0, 80)])
+    assert all(row["median"] == pytest.approx(-2.0) for row in response_report([log])["held"][-2.0].values())
+
+
+class LateCar:
+    """The env interface drive_fixed_commands uses, for a car on a line whose acc commands act `delay` steps late."""
+
+    def __init__(self, delay, length=100, stop_at_zero=False):
+        self.action_config, self._delay, self._length, self._stop_at_zero = ACTIONS, delay, length, stop_at_zero
+
+    def reset(self):
+        self._t, self._x, self._v, self._commands = 0, 0.0, 5.0, [0.0] * self._delay
+        return {}
+
+    def ground_truth(self):
+        return GroundTruthState(timestep=self._t, ego=car(0, self._x, 0.0, 0.0, self._v), others=())
+
+    def step(self, action):
+        u = Action.from_index(action, ACTIONS)
+        assert u.steer == 0.0
+        self._commands.append(u.acc)
+        self._v += self._commands[-1 - self._delay] * DT
+        if self._stop_at_zero:
+            self._v = max(self._v, 0.0)
+        self._x += self._v * DT
+        self._t += 1
+        done = self._t >= self._length
+        return {}, 0.0, done, {"is_collision": np.array([done])}
+
+
+def test_drive_fixed_commands_follows_the_pattern_and_stops_with_the_episode():
+    log = drive_fixed_commands(LateCar(delay=0), [(2.0, 3), (0.0, 2), (-2.0, 1)])
+    assert [step.u_safe.acc for step in log.steps] == [2.0, 2.0, 2.0, 0.0, 0.0, -2.0]
+    assert [step.gt.timestep for step in log.steps] == [0, 1, 2, 3, 4, 5]
+    cut = drive_fixed_commands(LateCar(delay=0, length=4), [(2.0, 10)])
+    assert cut.length == 4 and cut.terminal_reason == "is_collision"
+
+
+def test_save_steps_csv_keeps_every_step(tmp_path):
+    logs = _synthetic_logs({-2.0: -5.0, 0.0: -0.4, 2.0: 2.0}, gain=0.4, n_episodes=2, steps=7)
+    path = tmp_path / "steps.csv"
+    save_steps_csv(logs, path)
+    with path.open(newline="") as f:
+        rows = list(csv.DictReader(f))
+    assert len(rows) == 14
+    assert [int(row["episode"]) for row in rows] == [0] * 7 + [1] * 7
+    first = logs[0].steps[0]
+    assert float(rows[0]["acc"]) == first.u_safe.acc and float(rows[0]["steer"]) == first.u_safe.steer
+    assert float(rows[3]["speed"]) == pytest.approx(logs[0].steps[3].gt.ego.speed, abs=1e-4)
 
 
 def test_route_offset_recorder_measures_distance_from_the_route():
