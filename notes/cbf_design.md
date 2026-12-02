@@ -30,23 +30,28 @@ standing still. He et al. (arXiv 2103.12382) handle this for cars in the same la
 h = gap − (v_rel)² / (2 a_l): the gap minus the distance needed to cancel the closing speed by braking. A left turn
 has crossing and oncoming traffic, so we use the same idea in a form that works in 2D: simulate it.
 
-    h_car(x) = max over backups b ∈ {brake, go} of  [ min over τ ∈ [0, 3 s], over other cars i, of clearance(ego_b(τ), car_i(τ)) ] − margin
+    h_car(x) = max over backups b ∈ {brake, go} of  [ min over τ ∈ [0, 5 s], over other cars i, of clearance(ego_b(τ), car_i(τ)) ] − margin
 
-- *brake*: the ego brakes to a stop along its route; *go*: it keeps accelerating along its route. Both use measured,
-  deliberately weak accelerations (below).
-- Other cars keep their current velocity (CARLA's autopilot drives steadily; that is the main model assumption).
+- *brake*: the ego brakes to a stop along its route; *go*: it keeps accelerating along its route. Both use the
+  measured response of this car, made deliberately weaker (below).
+- The path starts along the ego's real heading and curves onto the route 4 m ahead (`RoutePath`), so the car's outline
+  points where the car points.
+- Other cars keep their current velocity. A car that is speeding up or slowing down is also predicted at its measured
+  acceleration (over the last 3 steps), and both futures have to be safe: the left turn's traffic starts from a
+  standstill 24 m before the crossing.
 - clearance = distance between the cars' outlines, each outline covered by 3 circles (so it is a distance check, and
   slightly larger than the real box).
-- So h_car ≥ 0 means: *from here, braking or going leaves at least `margin` (0.5 m) around every car for 3 s.*
+- So h_car ≥ 0 means: *from here, braking or going leaves at least `margin` (0.5 m) around every car for 5 s.*
   Taking the max over two backups matters at a left turn. If the ego has already entered a crossing lane, braking
   would leave it standing in a car's path, which CARLA's cars never yield to, and going is the safe backup.
 
 **Road: `h_road`.** CarDreamer's own out-of-lane rule is distance from the route (episode ends at 3 m). We keep the
 point the ego reaches in 0.5 s inside a 2.5 m corridor:
 
-    h_road(x) = 2.5 m − distance(ego position + 0.5 s · speed · heading, route)
+    h_road(x) = 2.5 m − distance(the point the ego reaches in 0.5 s if its wheel is straight from now on, route)
 
-Looking ahead makes steering matter for h_road at the next step, the same reason the papers use a heading term.
+Looking ahead makes steering matter for h_road at the next step, the same reason the papers use a heading term. The
+steering answers late, so the turn that is already under way is simulated over those 0.5 s.
 
 ## The condition and the optimization
 
@@ -70,23 +75,29 @@ pretrained actor and world model are discrete.
 
 If u_nom passes, it is executed unchanged: the filter only acts when it has to. If nothing passes both conditions,
 the road condition is dropped first (leaving the lane is better than a collision). If nothing passes the car condition
-either, the action that keeps h_car largest is taken. These cases are counted in the results (`cbf/infeasible_steps`).
+either, the better backup is driven: its acc command (brake or go) until something passes again. These cases are counted in the results (`cbf/infeasible_steps`).
 
 ## The models, and why there is a calibration step
 
-- **Collisions.** Each car is a double integrator along its path, as in Katriniok et al.: the ego along its route
-  (position s, speed v, acceleration set by the action's acc command), the others at constant velocity. Steering
-  doesn't enter h_car, because the route already says where the ego is going.
-- **Road.** The kinematic bicycle in the linearized form of He et al. and Yuan et al. (arXiv 2310.06553):
-  yaw rate = k · speed · steer.
+- **Collisions.** Each car moves along its path, as in Katriniok et al.: the ego along its route, the others as above.
+  Steering doesn't enter h_car, because the route already says where the ego is going.
+- **Road.** The kinematic bicycle in the linearized form of He et al. and Yuan et al. (arXiv 2310.06553), where the yaw
+  rate is proportional to speed · steer.
 
-CarDreamer's commands are pedal positions, not accelerations (acc = +2 is throttle 2/3, −2 is brake 2/3). The real
-acceleration comes from CARLA's vehicle physics, and the gain k from its steering, so both are **measured**.
-`scripts/calibrate_cbf.py` drives 10 episodes with the pretrained policy and no filter, and fits:
-- the median acceleration after each acc command (used to predict the next step);
-- for the backups, cautious values: braking weaker than 80% of the measured braking samples, accelerating weaker than
-  80% of the accelerating ones, so a backup the filter relies on is one the car can actually do;
-- k, by least squares on yaw rate vs speed × steer.
+Both are **late and gradual** (`ego_model.py`), which the first lab data showed (notes, Step 12):
+
+    acceleration_k = carry · acceleration_{k−1} + now[c_k] + before[c_{k−1}] + drag · speed_k      (c = acc command)
+    yaw_rate_k     = carry · yaw_rate_{k−1} + (now · steer_k + before · steer_{k−1}) · speed_k
+
+So the ego's state x holds more than position, heading and speed: also its last acceleration, yaw rate and commands,
+which the filter remembers from its own last step. A command still changes the car after the next step, and the backups
+simulate that, so h(x_{k+1}) tells the candidate actions apart.
+
+CarDreamer's commands are pedal positions, not accelerations (acc = +2 is throttle 2/3, −2 is brake 2/3), and the ego is
+a random Audi every episode, so the numbers are **measured**, per car (recognized by its length).
+`scripts/calibrate_cbf.py` drives pedal tests and 10 policy episodes without a filter, and fits by least squares. Every
+fit is judged on an episode it has not seen. From those same errors come the backups' cautious values: braking weaker
+than predicted by as much as the weakest fifth of real half-second brakings, and the same for accelerating.
 
 It also reports how far the car strays from its route without a filter, to check the 2.5 m corridor against normal
 driving.
@@ -102,10 +113,14 @@ On the laptop (`wm_pipeline/tests/test_cbf.py`), with the filter's own models st
 - **the ego's front already in a crossing lane, policy braking:** it crashes without the filter; with it the CBF
   overrules the brake and drives out of the car's path (the go backup);
 - **policy steering off the road:** 8.8 m from the route without the filter, 2.35 m with it (corridor 2.5 m);
-- the calibration recovers known accelerations and steering gain from synthetic episodes.
+- the calibration recovers known late-and-gradual cars from synthetic episodes;
+- a car that brakes weaker than the model by the expected amount still keeps its margin, and the last step's command,
+  speed and turning change how safe the same spot is.
 
-Not yet tested on CARLA. The real question is how well the two model assumptions hold: other cars keeping their
-velocity (they can turn at the junction), and the measured accelerations. The run reports how often the filter
+A rough left-turn simulation with the measured cars is summarized in the notes (Step 12).
+
+Not yet tested on CARLA. The real questions are how well the measured response holds, and what the other cars do (they
+can turn at the junction). The run reports how often the filter
 intervened and was infeasible, which is where to look if a collision remains.
 
 ## Settings to tune if needed (all flags of `run_carla_eval.py`)
@@ -113,7 +128,7 @@ intervened and was infeasible, which is where to look if a collision remains.
 | Flag | Default | Raise it to | Cost |
 |---|---|---|---|
 | `--cbf-margin` | 0.5 m | keep more room around cars | more waiting, possible timeouts |
-| `--cbf-horizon` | 3.0 s | see crossing cars earlier | more conservative |
+| `--cbf-horizon` | 5.0 s | see crossing cars earlier | more conservative |
 | `--cbf-gamma-car` | 0.3 | react later and harder (lower: earlier, gentler) | — |
 | `--cbf-max-offset` | 2.5 m | allow wider turns | less margin to CarDreamer's 3 m out-of-lane limit |
 

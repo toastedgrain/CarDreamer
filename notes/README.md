@@ -224,7 +224,7 @@ Nothing in this folder is upstream CarDreamer code; the project brief is in `../
 - **Goal:** 0 collisions on `carla_left_turn_hard` (4.22% with the policy alone, Step 11), using the mentor's safe set {cars, road boundaries}. Also run the pipeline on `carla_overtake` as a test of a new task.
 - **What was built** (design and the papers behind each choice: `cbf_design.md`):
   - `wm_pipeline/cbf.py`: `CBFSafetyFilter`. At every step it picks u_safe = argmin over the 15 discrete actions of ‖u − u_nom‖², subject to the discrete-time CBF condition h(x_{k+1}) ≥ (1 − γ) h(x_k) for two barriers:
-    - `h_car`: the clearance to every other car over the next 3 s, under the better of two backups (brake to a stop, or keep accelerating along the route), minus a 0.5 m margin. Other cars are predicted at constant velocity.
+    - `h_car`: the clearance to every other car over the next 3 s, under the better of two backups (brake to a stop, or keep accelerating along the route), minus a 0.5 m margin. Other cars are predicted at constant velocity. (Changed on 2026-12-02, see the end of this step.)
     - `h_road`: 2.5 m minus the distance from the route of the point the ego reaches in 0.5 s.
     - If nothing passes both, the road condition is dropped; if nothing passes the car condition, the action with the largest `h_car` is taken. Each case is counted per episode (`cbf/*` keys in `metrics.jsonl`).
   - The filter reads the simulator's ground truth (every car's position, velocity, heading and outline) and the route. The world model never sees it. The runner gives the world model the executed action (`a_prev = u_safe`).
@@ -245,4 +245,26 @@ Nothing in this folder is upstream CarDreamer code; the project brief is in `../
   - **Why the laptop tests missed it:** their synthetic car answers instantly, the same assumption the fit makes.
   - **What it affects:** the CBF's own one-step prediction makes this assumption too, so the filter may need to change, not only the fit. No CBF run on CARLA until this is settled.
   - **Next:** `calibrate_cbf.py` now first drives two pedal tests (fixed commands, no policy), prints the response by delay and by how long a command is held, and saves every step to `logdir/cbf_calibration_<task>_<time>.csv` before fitting.
-- **Verify** on the laptop: `.venv/bin/pytest wm_pipeline -q`.
+- **What the lab data showed (2026-12-02, 12 recorded episodes):**
+  - **The car answers late and gradually.** A pedal or steer command acts about one step (0.1 s) later and then builds up over a few steps. So "one command = one acceleration" was wrong, both in the fit and in the CBF's prediction.
+  - **The ego is a random Audi every episode** (`world_manager.py:145`). The 12 episodes fall into three groups with clearly different launches and brakes. That these groups are the three Audi models is likely but not confirmed: the file did not record the car's size. It does now.
+  - Predicting the speed 1 s ahead on unseen episodes is off by 0.64 m/s with the old model and 0.30 m/s with one late-and-gradual model per group. The heading after 0.5 s: 4.0 degrees off with the old model, 1.9 with the new form (0.9 in the final fit, which skips the first second after a spawn).
+- **The fix (2026-12-02):**
+  - New `wm_pipeline/ego_model.py`: acceleration = carry x last acceleration + now[command] + before[last command] + drag x speed, one set of numbers per car (recognized by its length); steering has the same form. The CBF uses it to predict every candidate action and both backups, and remembers the last step (speed, heading, command) to do so.
+  - `cbf_calibration.py` fits it, and judges every fit on episodes it has not seen. `calibrate_cbf.py` drives pedal tests until every Audi had 5 (the policy only taps the brake, so nothing else shows what a held brake does), then the policy episodes. `--from-csv` refits saved driving without CARLA.
+- **Four more weak points, found by simulating the left turn with the measured cars** (a rough simulation, traffic made up):
+  - The car's outline was drawn pointing at the next route point, less than 1 m away: 22 degrees off at half of all steps, up to 90. This was the cause of most simulated crashes. The predicted path now starts where the car really points and curves onto the route (`RoutePath`).
+  - Traffic that starts from standstill speeds up, and constant velocity missed that: a car that is speeding up or slowing down is now also predicted at its own acceleration.
+  - 3 s was too short to see a car 4 s away: the horizon is 5 s.
+  - When nothing was safe, the filter switched between brake and throttle every step. It now drives the better backup until something is safe again.
+  - Tried and removed: also requiring the go backup to work 0.3 s late. It did not help.
+- **Simulation results** (measured cars with pedals 80-120% as strong as the model says, noise on top; two made-up drivers; traffic gaps of 6 s on average, 60 drives each):
+
+  | Driver | No filter | Old filter | New filter |
+  |---|---|---|---|
+  | looks for gaps | 58 arrived, 2 crashed | 60 arrived | 60 arrived |
+  | ignores traffic | 43 arrived, 17 crashed | 56 arrived, 4 crashed | 60 arrived |
+
+  With 3 s gaps, driver ignoring traffic: 40 of 40 arrived. With traffic too dense to cross: the new filter never crashed, and waited until the time limit. This says the logic is sound; it does not predict CARLA's numbers.
+- **Not known yet:** anything on CARLA with the CBF on; how the real traffic moves; the braking of the group with the strongest brakes (only 5 braking steps in the data, which the pedal tests will fix).
+- **Verify** on the laptop: `.venv/bin/pytest wm_pipeline -q` (188 passed).

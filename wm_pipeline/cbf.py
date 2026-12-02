@@ -7,82 +7,54 @@ Safe set: C = {the ego overlaps no other car} intersected with {the ego stays in
 barrier functions, each >= 0 exactly on its part of the safe set:
 
 h_car(x)   There is a backup manoeuvre, braking to a stop or keeping on accelerating along the route, under which the
-           ego's footprint stays at least `margin` m clear of every other car for the next `horizon` seconds.
+           ego's footprint stays at least `margin` m clear of every other car for the next `horizon` seconds, whether
+           that car keeps its speed or keeps speeding up (or slowing down) as it did over the last few steps.
            h_car = max over the two backups of (smallest clearance over the horizon) - margin.
-h_road(x)  The point the ego reaches in `lookahead` seconds at its current speed and heading is within `max_offset` m
-           of its route: h_road = max_offset - distance(lookahead point, route). CarDreamer's own out-of-lane rule is a
-           distance from the route too (carla_wpt_env.py:148-152, terminal.out_lane_thres = 3 m).
+h_road(x)  The point the ego reaches in `lookahead` seconds at its current speed, if its wheel is straight from now on,
+           is within `max_offset` m of its route: h_road = max_offset - distance(lookahead point, route). CarDreamer's own
+           out-of-lane rule is a distance from the route too (carla_wpt_env.py:148-152, terminal.out_lane_thres = 3 m).
+
+The ego answers its pedals and its wheel late and gradually (ego_model.py), so x holds more than its speed and heading:
+also its acceleration and yaw rate over the last step and the last commands, which the filter remembers itself. That is
+what makes the condition below work: a command given now still changes the car after the next step, and the backups
+simulate that, so h(x_{k+1}) already tells the candidate actions apart.
 
 Where each piece comes from (the papers in notes/cbf_design.md):
 - The condition h(x_{k+1}) >= (1 - gamma) h(x_k), gamma in (0, 1], is the discrete-time CBF of Katriniok et al. 2023
   (arXiv 2309.09268, Def. 2): h may shrink by at most a fraction gamma per step, so it never crosses 0.
-- Cars move along their paths as double integrators, as in Katriniok et al.: the ego along its route, with the
-  acceleration its acc command produces; the other cars at constant velocity (CARLA's autopilot drives steadily).
+- Cars move along their paths as in Katriniok et al.: the ego along its route, with the acceleration measured for its
+  acc commands (late and gradual, where they use a double integrator); the other cars at constant velocity, and also
+  at their own measured acceleration, because CarDreamer's traffic starts from a standstill near the crossing.
 - A clearance that already allows for braking is the same idea as He et al. 2021's (arXiv 2103.12382) barrier
   "gap - (v_rel)^2 / (2 a_l)", made two-dimensional by simulating the backup instead of using a formula, so it also
   covers crossing and oncoming traffic, which is what left turns have.
 - The road barrier uses the kinematic bicycle in the linearized form of He et al. and Yuan et al. 2023 (arXiv
-  2310.06553): yaw rate = gain * speed * steer, with the gain measured on CARLA (cbf_calibration.py).
+  2310.06553), where the yaw rate is proportional to speed * steer, plus the lateness measured on CARLA.
 
 The pretrained actor and world model only know CarDreamer's 15 discrete actions, so the minimization is over those 15:
 each is checked against both conditions and the closest one that passes is executed. That is the CBF-QP's own
 objective, solved exactly over the inputs the agent can execute, and it keeps the world model's action input (one-hot
 of u_safe) a real action. If no action passes, the road condition is dropped first (a collision is worse than leaving
-the lane), and if none passes the car condition either, the action that keeps h_car largest is taken.
+the lane), and if none passes the car condition either, the better backup is driven: its acc command is given until
+something passes again. (Picking the largest h_car each step instead made the ego switch between brake and throttle.)
 """
 
-import json
 import math
-import pathlib
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from typing import Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
 from .actions import Action
+from .ego_model import EgoModel, EgoState, PedalResponse
 from .observation import GroundTruthState, Observation, VehicleState
-
-
-@dataclass(frozen=True)
-class EgoModel:
-    """How the ego car responds to CarDreamer's commands. Measured on CARLA by scripts/calibrate_cbf.py."""
-
-    accel: Dict[float, float]  # acc command -> typical acceleration over the next 0.1 s step [m/s^2]
-    brake_backup: float  # deceleration the brake backup assumes [m/s^2, < 0]: a weaker-than-typical value, to be safe
-    go_backup: float  # acceleration the go backup assumes [m/s^2, > 0]: also weaker than typical
-    yaw_rate_gain: float  # yaw rate [rad/s] = yaw_rate_gain * speed [m/s] * steer command (CARLA's yaw convention)
-    dt: float = 0.1  # seconds per env step (fixed_delta_seconds in common.yaml)
-    max_speed: float = 10.0  # the go backup never predicts more than this [m/s]
-
-    def __post_init__(self):
-        if self.brake_backup >= 0 or self.go_backup <= 0:
-            raise ValueError(f"brake_backup must be < 0 and go_backup > 0, got {self.brake_backup}, {self.go_backup}")
-        # JSON keys are strings; store the commands as floats so lookups by Action.acc work.
-        object.__setattr__(self, "accel", {float(k): float(v) for k, v in self.accel.items()})
-
-    def acceleration(self, acc_command: float) -> float:
-        try:
-            return self.accel[float(acc_command)]
-        except KeyError:
-            raise KeyError(f"the ego model has no acceleration for acc command {acc_command}: calibrate it on this task") from None
-
-    def save(self, path) -> None:
-        data = asdict(self)
-        data["accel"] = {str(k): v for k, v in self.accel.items()}
-        pathlib.Path(path).write_text(json.dumps(data, indent=2) + "\n")
-
-    @classmethod
-    def load(cls, path) -> "EgoModel":
-        data = json.loads(pathlib.Path(path).read_text())
-        fields = {"accel", "brake_backup", "go_backup", "yaw_rate_gain", "dt", "max_speed"}
-        return cls(**{k: v for k, v in data.items() if k in fields})
 
 
 @dataclass(frozen=True)
 class CBFConfig:
     """The filter's tunable numbers. Defaults are starting points to be checked on CARLA."""
 
-    horizon: float = 3.0  # how far ahead the backups are simulated [s]
+    horizon: float = 5.0  # how far ahead the backups are simulated [s]: the left turn's traffic starts about 5 s away
     margin: float = 0.5  # extra clearance kept from every other car [m], on top of the cars' outlines
     gamma_car: float = 0.3  # discrete-time CBF rate for h_car, in (0, 1]: smaller = earlier, gentler reactions
     max_offset: float = 2.5  # road corridor half-width around the route [m]; CarDreamer ends episodes at 3 m
@@ -107,7 +79,7 @@ class CBFDecision:
     nominal: int  # index of u_nom
     chosen: int  # index of u_safe
     status: str  # "kept": u_nom passed; "changed": another action passed; "road_relaxed": only without the road
-    #              condition; "infeasible": nothing passed the car condition, so the max-h_car action was taken
+    #              condition; "infeasible": nothing passed the car condition, so the better backup's command was given
 
 
 # ---- Geometry --------------------------------------------------------------------------------------------------------
@@ -155,15 +127,38 @@ def road_polyline(route_waypoints: np.ndarray) -> Optional[np.ndarray]:
 
 
 class RoutePath:
-    """The ego's route as a polyline from its current position through the route waypoints, indexed by arc length."""
+    """
+    Where the ego will drive, as a polyline indexed by arc length: from its position, along the way it really points, in
+    a smooth curve onto the route JOIN_AHEAD m further on, and then along the route. Aiming straight at the next route
+    point instead would turn the predicted outline by up to 90 degrees, because that point is less than a metre away.
+    """
+
+    JOIN_AHEAD = 4.0
 
     def __init__(self, start: np.ndarray, heading: np.ndarray, waypoints_xy: np.ndarray):
-        points = [np.asarray(start, dtype=np.float64)]
-        for p in np.asarray(waypoints_xy, dtype=np.float64).reshape(-1, 2):
+        start, heading = np.asarray(start, dtype=np.float64), np.asarray(heading, dtype=np.float64)
+        rest = np.asarray(waypoints_xy, dtype=np.float64).reshape(-1, 2)
+        # Skip waypoints behind the car or too close ahead to curve onto; a route running sideways is joined by distance.
+        while len(rest) > 1 and np.dot(rest[0] - start, heading) < self.JOIN_AHEAD and np.linalg.norm(rest[0] - start) < 1.5 * self.JOIN_AHEAD:
+            rest = rest[1:]
+        points = [start]
+        if len(rest) > 0 and np.dot(rest[0] - start, heading) > 0.5:
+            # A cubic Hermite curve: leaves along the car's heading, arrives along the route's direction.
+            reach = np.linalg.norm(rest[0] - start)
+            direction = rest[1] - rest[0] if len(rest) > 1 else rest[0] - start
+            direction = direction / max(np.linalg.norm(direction), 1e-9)
+            for u in np.linspace(0, 1, 13)[1:-1]:
+                points.append(
+                    (2 * u**3 - 3 * u**2 + 1) * start
+                    + (u**3 - 2 * u**2 + u) * reach * heading
+                    + (-2 * u**3 + 3 * u**2) * rest[0]
+                    + (u**3 - u**2) * reach * direction
+                )
+        for p in rest:
             if np.linalg.norm(p - points[-1]) > 1e-3:  # skip repeated points: a zero-length segment has no direction
                 points.append(p)
         if len(points) == 1:  # no route left (e.g. at the destination): assume the ego keeps its heading
-            points.append(points[0] + 100.0 * np.asarray(heading))
+            points.append(start + 100.0 * heading)
         self.points = np.stack(points)
         segments = np.diff(self.points, axis=0)
         self.lengths = np.linalg.norm(segments, axis=1)
@@ -177,34 +172,37 @@ class RoutePath:
         return self.points[index] + self.directions[index] * along[:, None], self.directions[index]
 
 
-def speed_profile(v0: float, accel: float, n_steps: int, dt: float, max_speed: float) -> np.ndarray:
-    """Distance travelled [m] after 0..n_steps steps at constant `accel`, speed clipped to [0, max_speed]."""
-    s, v = np.zeros(n_steps + 1), v0
-    for k in range(n_steps):
-        v_next = min(max(v + accel * dt, 0.0), max_speed)
-        s[k + 1] = s[k] + 0.5 * (v + v_next) * dt  # exact while the speed is not clipped
-        v = v_next
-    return s
-
-
 class _OtherCars:
-    """The other cars' circles, predicted at constant velocity."""
+    """
+    The other cars' circles, predicted at constant velocity. A car that is speeding up or slowing down appears a second
+    time, predicted at that acceleration until it stands or reaches max_speed, so both futures have to be safe.
+    """
 
-    def __init__(self, cars: Sequence[VehicleState], n_circles: int):
-        self.n = len(cars)
+    def __init__(self, cars: Sequence[VehicleState], accels: Sequence[float], n_circles: int, max_speed: float):
+        pairs = [(car, 0.0) for car in cars] + [(car, a) for car, a in zip(cars, accels) if abs(a) >= 0.3]
+        self.n = len(pairs)
         if self.n == 0:
             return
-        self.position = np.stack([car.position for car in cars])  # (K, 2)
-        self.velocity = np.stack([car.velocity for car in cars])
-        yaw = np.radians([car.yaw_deg for car in cars])
+        self.position = np.stack([car.position for car, _ in pairs])  # (K, 2)
+        yaw = np.radians([car.yaw_deg for car, _ in pairs])
         self.heading = np.stack([np.cos(yaw), np.sin(yaw)], axis=1)  # CARLA's forward vector is (cos yaw, sin yaw)
-        circles = [covering_circles(*footprint(car.polygon), n_circles) for car in cars]
+        self.speed = np.array([car.speed for car, _ in pairs])  # (K,)
+        moving = self.speed > 0.1
+        velocity = np.stack([car.velocity for car, _ in pairs])
+        self.direction = np.where(moving[:, None], velocity / np.maximum(self.speed, 0.1)[:, None], self.heading)
+        self.accel = np.array([a for _, a in pairs])
+        # The speed each car ends up at, and when: 0 if it slows down, max_speed (or its speed now) if it speeds up.
+        self.final_speed = np.where(self.accel < 0, 0.0, np.where(self.accel > 0, np.maximum(self.speed, max_speed), self.speed))
+        self.settled = np.where(self.accel == 0, 0.0, (self.final_speed - self.speed) / np.where(self.accel == 0, 1.0, self.accel))
+        circles = [covering_circles(*footprint(car.polygon), n_circles) for car, _ in pairs]
         self.offsets = np.stack([c[0] for c in circles])  # (K, n)
         self.radius = np.array([c[1] for c in circles])  # (K,)
 
     def centres(self, times: np.ndarray) -> np.ndarray:
         """(J, K, n, 2) circle centres at each of `times` (J,) seconds from now."""
-        centre = self.position[None] + self.velocity[None] * times[:, None, None]  # (J, K, 2)
+        t = np.minimum(times[:, None], self.settled[None])  # (J, K): how long each car has been changing speed
+        travelled = self.speed * t + 0.5 * self.accel * t**2 + self.final_speed * (times[:, None] - t)
+        centre = self.position[None] + self.direction[None] * travelled[:, :, None]  # (J, K, 2)
         return centre[:, :, None, :] + self.offsets[None, :, :, None] * self.heading[None, :, None, :]
 
 
@@ -219,35 +217,73 @@ class CBFSafetyFilter:
         self.config = config
         self._n_steps = int(round(config.horizon / model.dt))
         self.history: List[CBFDecision] = []  # this episode's decisions; cleared when a new episode starts
+        self._last: Optional[Tuple[int, EgoState, Action]] = None  # the last call's timestep, ego state and answer
+        self._speeds: Dict[int, List[float]] = {}  # the other cars' last few speeds [m/s], by actor id
 
     # ---- barriers ----
 
-    def h_car(self, path: RoutePath, ego_circles: Tuple[np.ndarray, float], others: _OtherCars, s0: float, v0: float, t0: float) -> float:
+    def h_car(
+        self,
+        path: RoutePath,
+        ego_circles: Tuple[np.ndarray, float],
+        others: _OtherCars,
+        pedals: PedalResponse,
+        state: EgoState,
+        s0: float,
+        t0: float,
+    ) -> Tuple[float, float]:
         """
-        h_car for an ego that is s0 m along its route at speed v0, t0 seconds from now: the larger, over the brake and
-        go backups, of the smallest clearance [m] to any other car over the next `horizon` seconds, minus the margin.
+        h_car for an ego in `state`, s0 m along its route, t0 seconds from now: the larger, over the brake and go
+        backups, of the smallest clearance [m] to any other car over the next `horizon` seconds, minus the margin.
+        Also returns the acc command of the backup that achieves it.
         """
         if others.n == 0:
-            return self.config.h_cap
+            return self.config.h_cap, pedals.brake
         times = t0 + self.model.dt * np.arange(self._n_steps + 1)  # (J,)
         other_centres = others.centres(times)  # (J, K, n, 2)
         offsets, radius = ego_circles
-        best = -np.inf
-        for accel in (self.model.brake_backup, self.model.go_backup):
-            s = s0 + speed_profile(v0, accel, self._n_steps, self.model.dt, self.model.max_speed)
+        best, best_command = -np.inf, pedals.brake
+        for command, slack in ((pedals.brake, pedals.brake_slack), (pedals.go, pedals.go_slack)):
+            s = s0 + self.model.travel(pedals, state.speed, state.accel, state.pedal, command, self._n_steps, slack)
             position, heading = path.pose(s)  # (J, 2) each
             ego_centres = position[:, None, :] + offsets[None, :, None] * heading[:, None, :]  # (J, n, 2)
             gaps = np.linalg.norm(ego_centres[:, None, :, None, :] - other_centres[:, :, None, :, :], axis=-1)  # (J, K, n, n)
-            clearance = gaps - radius - others.radius[None, :, None, None]
-            best = max(best, float(clearance.min()))
-        return min(best - self.config.margin, self.config.h_cap)
+            clearance = float((gaps - radius - others.radius[None, :, None, None]).min())
+            if clearance > best:
+                best, best_command = clearance, command
+        return min(best - self.config.margin, self.config.h_cap), best_command
 
-    def h_road(self, route: Optional[np.ndarray], position: np.ndarray, yaw: float, speed: float) -> float:
+    def h_road(self, route: Optional[np.ndarray], position: np.ndarray, state: EgoState) -> float:
         """h_road [m]: max_offset minus the distance from the route of the point reached in `lookahead` seconds."""
         if route is None:
             return self.config.h_cap
-        ahead = position + self.config.lookahead * speed * np.array([math.cos(yaw), math.sin(yaw)])
+        dt, ahead, yaw, rate, steer = self.model.dt, np.array(position, float), state.yaw, state.yaw_rate, state.steer
+        for _ in range(int(round(self.config.lookahead / dt))):
+            # The wheel is straight from now on, but the last steer command still acts for one more step, and the turn
+            # it started fades out gradually.
+            rate, steer = self.model.steering.yaw_rate(state.speed, rate, 0.0, steer), 0.0
+            middle = yaw + 0.5 * rate * dt
+            ahead += state.speed * dt * np.array([math.cos(middle), math.sin(middle)])
+            yaw += rate * dt
         return min(self.config.max_offset - float(distance_to_polyline(ahead[None], route)[0]), self.config.h_cap)
+
+    def _ego_state(self, gt: GroundTruthState) -> EgoState:
+        """The ego's state x_k: its speed and heading from gt, and what the filter remembers of the last step."""
+        speed, yaw = gt.ego.speed, math.radians(gt.ego.yaw_deg)
+        if self._last is None or self._last[0] != gt.timestep - 1:
+            return EgoState(speed=speed, yaw=yaw)  # the first step of an episode: nothing has been commanded yet
+        _, before, u = self._last
+        turn = math.atan2(math.sin(yaw - before.yaw), math.cos(yaw - before.yaw))  # wrapped: yaw jumps at +-180 degrees
+        dt = self.model.dt
+        return EgoState(speed=speed, yaw=yaw, accel=(speed - before.speed) / dt, yaw_rate=turn / dt, pedal=u.acc, steer=u.steer)
+
+    def _accelerations(self, cars: Sequence[VehicleState]) -> List[float]:
+        """Each car's acceleration [m/s^2] over the last 3 steps (fewer if it just appeared; 0 if this is its first)."""
+        accels = []
+        for car in cars:
+            speeds = self._speeds.get(car.actor_id, [])
+            accels.append((speeds[-1] - speeds[0]) / ((len(speeds) - 1) * self.model.dt) if len(speeds) > 1 else 0.0)
+        return accels
 
     # ---- the filter ----
 
@@ -255,38 +291,35 @@ class CBFSafetyFilter:
         if u_nom.index is None:
             raise NotImplementedError("CBFSafetyFilter works on CarDreamer's discrete actions")
         if gt.timestep == 0:
-            self.history = []
+            self.history, self._last, self._speeds = [], None, {}
+        self._speeds = {car.actor_id: (self._speeds.get(car.actor_id, []) + [car.speed])[-4:] for car in gt.others}
         cfg, model, dt = self.config, self.model, self.model.dt
-        ego = gt.ego
-        v0, yaw = ego.speed, math.radians(ego.yaw_deg)
-        heading = np.array([math.cos(yaw), math.sin(yaw)])
+        ego, state = gt.ego, self._ego_state(gt)
+        pedals = model.pedals(footprint(ego.polygon)[0])  # which of CarDreamer's Audis this episode's ego is
+        heading = np.array([math.cos(state.yaw), math.sin(state.yaw)])
         route_wps = obs.instruction.waypoints if obs is not None else np.zeros((0, 3))
 
-        # The route for the car barrier starts at the ego. The planner keeps the nearest waypoint first, which can be
-        # just behind the ego (base_planner.py:121-138), so leading waypoints behind it are skipped.
-        ahead = route_wps[:, :2]
-        while len(ahead) > 0 and np.dot(ahead[0] - ego.position, heading) < 0:
-            ahead = ahead[1:]
-        path = RoutePath(ego.position, heading, ahead)
+        path = RoutePath(ego.position, heading, route_wps[:, :2])
         route = road_polyline(route_wps)
 
         ego_circles = covering_circles(*footprint(ego.polygon), cfg.n_circles)
         nearby = [car for car in gt.others if np.linalg.norm(car.position - ego.position) <= cfg.car_range]
-        others = _OtherCars(nearby, cfg.n_circles)
+        others = _OtherCars(nearby, self._accelerations(nearby), cfg.n_circles, model.max_speed)
 
         # h at x_k, and at x_{k+1} for each candidate action. The car barrier depends on the action only through its
         # acc command (the ego follows the route), the road barrier on both acc and steer.
-        h_car_now = self.h_car(path, ego_circles, others, 0.0, v0, 0.0)
-        h_road_now = self.h_road(route, ego.position, yaw, v0)
+        h_car_now, backup = self.h_car(path, ego_circles, others, pedals, state, 0.0, 0.0)
+        h_road_now = self.h_road(route, ego.position, state)
         candidates = [Action.from_index(i, u_nom.config) for i in range(u_nom.config.n_actions)]
         h_car_next, h_road_next = {}, []
         for u in candidates:
-            v1 = min(max(v0 + model.acceleration(u.acc) * dt, 0.0), model.max_speed)
+            following = model.step(pedals, state, u.acc, u.steer)
+            distance = 0.5 * (state.speed + following.speed) * dt
             if u.acc not in h_car_next:
-                h_car_next[u.acc] = self.h_car(path, ego_circles, others, 0.5 * (v0 + v1) * dt, v1, dt)
-            yaw1 = yaw + model.yaw_rate_gain * v0 * u.steer * dt
-            position1 = ego.position + v0 * dt * heading
-            h_road_next.append(self.h_road(route, position1, yaw1, v1))
+                h_car_next[u.acc], _ = self.h_car(path, ego_circles, others, pedals, following, distance, dt)
+            middle = state.yaw + 0.5 * following.yaw_rate * dt
+            position = ego.position + distance * np.array([math.cos(middle), math.sin(middle)])
+            h_road_next.append(self.h_road(route, position, following))
 
         car_ok = [h_car_next[u.acc] >= (1 - cfg.gamma_car) * h_car_now - 1e-9 for u in candidates]
         road_ok = [h >= (1 - cfg.gamma_road) * h_road_now - 1e-9 for h in h_road_next]
@@ -304,13 +337,13 @@ class CBFSafetyFilter:
         elif car_only:
             chosen, status = best(car_only), "road_relaxed"
         else:
-            # Nothing keeps the car condition: take the acc command that keeps h_car largest, steering as close to
-            # u_nom's as the road allows.
-            top = max(h_car_next.values())
-            chosen, status = best([i for i, u in enumerate(candidates) if h_car_next[u.acc] == top]), "infeasible"
+            # Nothing keeps the car condition: drive the better backup, steering as close to u_nom's as the road allows.
+            chosen, status = best([i for i, u in enumerate(candidates) if u.acc == backup]), "infeasible"
 
         self.history.append(CBFDecision(gt.timestep, h_car_now, h_road_now, u_nom.index, chosen, status))
-        return u_nom if chosen == u_nom.index else candidates[chosen]
+        u_safe = u_nom if chosen == u_nom.index else candidates[chosen]
+        self._last = (gt.timestep, state, u_safe)
+        return u_safe
 
     @staticmethod
     def _distance(u: Action, u_nom: Action) -> float:

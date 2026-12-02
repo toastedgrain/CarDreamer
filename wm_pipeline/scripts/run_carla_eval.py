@@ -27,9 +27,10 @@ import warnings
 from pathlib import Path
 
 from wm_pipeline.carla_env import make_carla_env, run_then_exit
-from wm_pipeline.cbf import CBFConfig, CBFSafetyFilter, EgoModel
+from wm_pipeline.cbf import CBFConfig, CBFSafetyFilter
 from wm_pipeline.compare_upstream import run_comparison, run_with_safety_filter
 from wm_pipeline.dreamer_agent import PRETRAINED_CHECKPOINTS, avoid_rtx5080_compile_crash, load_pretrained_agent, pretrained_checkpoint
+from wm_pipeline.ego_model import EgoModel
 from wm_pipeline.encoder import DreamerEncoder
 from wm_pipeline.planner import DreamerPlanner
 

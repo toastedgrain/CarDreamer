@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 
 from wm_pipeline.actions import Action
-from wm_pipeline.cbf import CBFSafetyFilter, EgoModel
+from wm_pipeline.cbf import CBFSafetyFilter
 from wm_pipeline.compare_upstream import (
     MEAN_KEYS,
     SUM_KEYS,
@@ -24,6 +24,7 @@ from wm_pipeline.compare_upstream import (
     run_comparison,
     run_with_safety_filter,
 )
+from wm_pipeline.ego_model import EgoModel, PedalResponse, SteeringResponse
 from wm_pipeline.mock_env import MockCarDreamerEnv
 from wm_pipeline.runner import run_episode
 
@@ -166,7 +167,8 @@ def test_run_comparison_refuses_to_mix_with_an_earlier_run(agent, encoder, plann
 
 
 def test_run_with_a_safety_filter_writes_what_eval_stats_reads_plus_the_filters_summary(encoder, planner, tmp_path, monkeypatch, capsys):
-    cbf = CBFSafetyFilter(EgoModel(accel={-2.0: -5.0, 0.0: -0.3, 2.0: 2.5}, brake_backup=-4.0, go_backup=2.0, yaw_rate_gain=0.45))
+    mock_car = PedalResponse(length=4.8, carry=0.4, now={-2.0: -2.0, 0.0: -0.2, 2.0: 0.1}, before={-2.0: -1.6, 0.0: 0.0, 2.0: 1.4}, drag=-0.05)
+    cbf = CBFSafetyFilter(EgoModel(cars=(mock_car,), steering=SteeringResponse(carry=0.5, now=0.1, before=0.125)))
     metrics_path = tmp_path / "metrics.jsonl"
     totals = run_with_safety_filter(EnvWithStatsInfo(seed=0, episode_length=4), encoder, planner, cbf, metrics_path, steps=7)
     lines = [json.loads(line) for line in metrics_path.read_text().splitlines()]
