@@ -1,0 +1,30 @@
+[CARLA] Connecting to Carla server at 2000...
+ * Serving Flask app 'car_dreamer.toolkit.monitor.monitor'
+ * Debug mode: off
+[31m[1mWARNING: This is a development server. Do not use it in a production deployment. Use a production WSGI server instead.[0m
+ * Running on all addresses (0.0.0.0)
+ * Running on http://127.0.0.1:9000
+ * Running on http://172.31.201.139:9000
+[33mPress CTRL+C to quit[0m
+[CARLA] Map Town03 loaded
+[CARLA] Traffic Manager Port: 8000
+task carla_left_turn_hard: steer values (-0.6, -0.2, 0.0, 0.2, 0.6)
+Encoder CNN shapes: {'birdeye_wpt': (128, 128, 3)}
+Encoder MLP shapes: {}
+Decoder CNN shapes: {'birdeye_wpt': (128, 128, 3)}
+Decoder MLP shapes: {}
+JAX devices (1): [CudaDevice(id=0)]
+Policy devices: cuda:0
+Train devices:  cuda:0
+Tracing train function.
+Optimizer model_opt has 28,280,963 variables.
+Optimizer actor_opt has 1,058,319 variables.
+Optimizer critic_opt has 1,181,439 variables.
+checkpoint ok: SHA-256 matches, all entries fit the agent, trained for 3413200 steps
+CBF on: CBFConfig(horizon=5.0, margin=0.5, gamma_car=0.3, max_offset=2.5, lookahead=0.5, gamma_road=0.3, h_cap=10.0, car_range=60.0, n_circles=3)
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: time_exceeded
+episode 1: 501 steps, score 195.0, time_exceeded; 501/500 steps; filter changed 314 actions
+DONE: 1 episodes, 501 steps; the CBF changed 314 actions. Now run:
+python dreamerv3/eval_stats.py --logdir logdir/runner_cbf_smoke_carla_left_turn_hard

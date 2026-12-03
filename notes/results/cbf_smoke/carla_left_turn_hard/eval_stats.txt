@@ -1,0 +1,35 @@
+/home/researcher/projects/CarDreamer/.venv/lib/python3.10/site-packages/numpy/core/fromnumeric.py:3464: RuntimeWarning: Mean of empty slice.
+  return _methods._mean(a, axis=axis, dtype=dtype,
+/home/researcher/projects/CarDreamer/.venv/lib/python3.10/site-packages/numpy/core/_methods.py:192: RuntimeWarning: invalid value encountered in scalar divide
+  ret = ret.dtype.type(ret / rcount)
+
+Evaluation Metrics:
++--------------------------+-------------+
+| Metric                   | Value       |
++==========================+=============+
+| Number of Episodes       | 1           |
++--------------------------+-------------+
+| Success Rate             | nan% ± nan% |
++--------------------------+-------------+
+| Avg. Travel Distance     | nan ± nan   |
++--------------------------+-------------+
+| Avg. Destination Reached | nan% ± nan% |
++--------------------------+-------------+
+| Avg. Time Exceeded       | nan ± nan   |
++--------------------------+-------------+
+| Avg. Is Collision        | nan% ± nan% |
++--------------------------+-------------+
+| Avg. Out of Lane         | nan% ± nan% |
++--------------------------+-------------+
+| Avg. TTC                 | nan ± nan   |
++--------------------------+-------------+
+| Avg. Waypoint Distance   | nan ± nan   |
++--------------------------+-------------+
+| Avg. Speed Norm          | nan ± nan   |
++--------------------------+-------------+
+| Avg. Speed Over 4 Ratio  | nan% ± nan% |
++--------------------------+-------------+
+| Avg. Episode Length      | nan ± nan   |
++--------------------------+-------------+
+| Avg. Episode Score       | nan ± nan   |
++--------------------------+-------------+
