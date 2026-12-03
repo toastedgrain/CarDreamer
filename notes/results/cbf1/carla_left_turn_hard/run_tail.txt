@@ -1,0 +1,200 @@
+[CARLA] Terminal condition triggered: destination_reached
+episode 137: 177 steps, score 360.3, destination_reached; 37344/50000 steps; filter changed 20 actions
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: time_exceeded
+episode 138: 501 steps, score 385.2, time_exceeded; 37845/50000 steps; filter changed 216 actions
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 139: 237 steps, score 403.5, destination_reached; 38082/50000 steps; filter changed 21 actions
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: time_exceeded
+episode 140: 501 steps, score 293.8, time_exceeded; 38583/50000 steps; filter changed 259 actions
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 141: 257 steps, score 409.9, destination_reached; 38840/50000 steps; filter changed 33 actions
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 142: 219 steps, score 360.9, destination_reached; 39059/50000 steps; filter changed 23 actions
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 143: 212 steps, score 366.3, destination_reached; 39271/50000 steps; filter changed 23 actions
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 144: 179 steps, score 359.3, destination_reached; 39450/50000 steps; filter changed 23 actions
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 145: 322 steps, score 410.4, destination_reached; 39772/50000 steps; filter changed 49 actions
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 146: 453 steps, score 400.7, destination_reached; 40225/50000 steps; filter changed 92 actions
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 147: 176 steps, score 370.8, destination_reached; 40401/50000 steps; filter changed 20 actions
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 148: 166 steps, score 375.1, destination_reached; 40567/50000 steps; filter changed 21 actions
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 149: 164 steps, score 366.4, destination_reached; 40731/50000 steps; filter changed 20 actions
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 150: 229 steps, score 378.4, destination_reached; 40960/50000 steps; filter changed 49 actions
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 151: 221 steps, score 387.7, destination_reached; 41181/50000 steps; filter changed 29 actions
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 152: 250 steps, score 407.8, destination_reached; 41431/50000 steps; filter changed 25 actions
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 153: 263 steps, score 374.4, destination_reached; 41694/50000 steps; filter changed 44 actions
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 154: 216 steps, score 369.5, destination_reached; 41910/50000 steps; filter changed 24 actions
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 155: 162 steps, score 354.3, destination_reached; 42072/50000 steps; filter changed 20 actions
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 156: 164 steps, score 368.3, destination_reached; 42236/50000 steps; filter changed 18 actions
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 157: 245 steps, score 375.0, destination_reached; 42481/50000 steps; filter changed 57 actions
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 158: 191 steps, score 409.1, destination_reached; 42672/50000 steps; filter changed 22 actions
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: time_exceeded
+episode 159: 501 steps, score 201.8, time_exceeded; 43173/50000 steps; filter changed 284 actions
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 160: 181 steps, score 391.7, destination_reached; 43354/50000 steps; filter changed 20 actions
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 161: 162 steps, score 358.1, destination_reached; 43516/50000 steps; filter changed 21 actions
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 162: 204 steps, score 371.3, destination_reached; 43720/50000 steps; filter changed 23 actions
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 163: 218 steps, score 385.9, destination_reached; 43938/50000 steps; filter changed 47 actions
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 164: 219 steps, score 366.9, destination_reached; 44157/50000 steps; filter changed 30 actions
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: time_exceeded
+episode 165: 501 steps, score 200.2, time_exceeded; 44658/50000 steps; filter changed 336 actions
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 166: 337 steps, score 383.5, destination_reached; 44995/50000 steps; filter changed 134 actions
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 167: 173 steps, score 377.9, destination_reached; 45168/50000 steps; filter changed 22 actions
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 168: 225 steps, score 369.7, destination_reached; 45393/50000 steps; filter changed 35 actions
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 169: 268 steps, score 383.8, destination_reached; 45661/50000 steps; filter changed 85 actions
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 170: 180 steps, score 380.8, destination_reached; 45841/50000 steps; filter changed 28 actions
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 171: 283 steps, score 369.1, destination_reached; 46124/50000 steps; filter changed 61 actions
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 172: 233 steps, score 407.8, destination_reached; 46357/50000 steps; filter changed 20 actions
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 173: 167 steps, score 362.4, destination_reached; 46524/50000 steps; filter changed 21 actions
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 174: 171 steps, score 381.7, destination_reached; 46695/50000 steps; filter changed 21 actions
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 175: 305 steps, score 365.4, destination_reached; 47000/50000 steps; filter changed 81 actions
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 176: 259 steps, score 375.8, destination_reached; 47259/50000 steps; filter changed 46 actions
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: time_exceeded
+episode 177: 501 steps, score 197.3, time_exceeded; 47760/50000 steps; filter changed 288 actions
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 178: 190 steps, score 378.3, destination_reached; 47950/50000 steps; filter changed 25 actions
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 179: 180 steps, score 378.6, destination_reached; 48130/50000 steps; filter changed 30 actions
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 180: 172 steps, score 346.2, destination_reached; 48302/50000 steps; filter changed 20 actions
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 181: 456 steps, score 404.6, destination_reached; 48758/50000 steps; filter changed 162 actions
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 182: 280 steps, score 379.0, destination_reached; 49038/50000 steps; filter changed 56 actions
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 183: 166 steps, score 373.1, destination_reached; 49204/50000 steps; filter changed 20 actions
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 184: 354 steps, score 402.6, destination_reached; 49558/50000 steps; filter changed 123 actions
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 185: 257 steps, score 409.8, destination_reached; 49815/50000 steps; filter changed 34 actions
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 186: 216 steps, score 410.2, destination_reached; 50031/50000 steps; filter changed 25 actions
+DONE: 186 episodes, 50031 steps; the CBF changed 13146 actions. Now run:
+python dreamerv3/eval_stats.py --logdir logdir/runner_cbf1_carla_left_turn_hard
