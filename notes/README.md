@@ -217,10 +217,10 @@ Nothing in this folder is upstream CarDreamer code; the project brief is in `../
   1. Our pipeline reproduces upstream's policy exactly on all four tasks (200,000+ steps checked in total).
   2. The driving matches the paper: the speeds agree on every task.
   3. Success differs from the paper by task, in both directions, and training length doesn't explain it. The evaluation setup (CARLA build, or the paper's exact protocol) is the likely cause. That's an open question, not a bug.
-- **Where the results are:** committed on the lab machine in `notes/results/2026-11-11/<task>/` (`eval_stats.txt`, `metrics.jsonl`, `run_tail.txt`). Not pushed yet: the lab's Windows git is signed in to another person's GitHub account. Full logs are in `logdir/runner_2026-11-11_<task>.log` (gitignored).
+- **Where the results are:** `notes/results/2026-11-11/<task>/` (`eval_stats.txt`, `metrics.jsonl`, `run_tail.txt`), pushed from the lab machine on 2026-12-02. Full logs are in `logdir/runner_2026-11-11_<task>.log` (gitignored).
 - **Verify,** on the lab machine from the repo root: `bash wm_pipeline/scripts/eval_and_push.sh --no-push --tag <new tag>`, then `cat notes/results/<tag>/*/eval_stats.txt`. New traffic gives slightly different numbers. On the laptop, `.venv/bin/pytest wm_pipeline -q` gives 104 passed.
 
-### Step 12: the CBF safety filter, and overtake support (2026-11-19; laptop only so far)
+### Step 12: the CBF safety filter, and overtake support (2026-11-19; overtake ran on CARLA on 2026-12-02, the CBF has not yet)
 - **Goal:** 0 collisions on `carla_left_turn_hard` (4.22% with the policy alone, Step 11), using the mentor's safe set {cars, road boundaries}. Also run the pipeline on `carla_overtake` as a test of a new task.
 - **What was built** (design and the papers behind each choice: `cbf_design.md`):
   - `wm_pipeline/cbf.py`: `CBFSafetyFilter`. At every step it picks u_safe = argmin over the 15 discrete actions of ‖u − u_nom‖², subject to the discrete-time CBF condition h(x_{k+1}) ≥ (1 − γ) h(x_k) for two barriers:
@@ -239,6 +239,16 @@ Nothing in this folder is upstream CarDreamer code; the project brief is in `../
   - the policy steering off the road: 8.8 m from the route without the filter, at most 2.35 m with it (corridor 2.5 m);
   - plus: all 15 actions pass unchanged when nothing is near, the calibration recovers known dynamics, and the summary resets per episode.
 - **Not tested yet:** anything on CARLA. The open questions are how well "other cars keep their velocity" holds at the junction, and whether waiting for gaps turns collisions into timeouts. Also, with the CBF on there is no upstream check, since a changed action takes the car where upstream's policy never drove.
+- **Overtake on CARLA without the CBF (2026-12-02, tag `overtake2`): matches the paper.** 50,000 steps, checkpoint trained for 790,000 steps, identity filter.
+  - All 50,170 latents and actions matched upstream's `agent.policy`.
+
+  | | Episodes | Success | Collision | Out of lane | Time limit | Avg speed (m/s) |
+  |---|---|---|---|---|---|---|
+  | Ours | 156 | 100% | 0% | 0% | 0% | 3.13 |
+  | Paper | not reported | 100% | 0% | not compared | not compared | 3.12 |
+
+  - 0 collisions in 156 episodes still allows a true rate of up to 1.9% (95%). There is nothing for the CBF to improve here; left turn (10 collisions in 239 episodes, Step 11) is the test for it.
+  - Results: `notes/results/overtake2/carla_overtake/`. The 500-step smoke run's `eval_stats.txt` (`overtake_smoke2`) shows `nan` because `eval_stats.py` averages 3 equal batches and that run had 2 episodes.
 - **First lab run of the calibration (2026-12-02): the fit failed.** All 10 episodes drove (9 reached the destination, 1 collided), then the fit stopped: cautious braking −0.59 m/s², cautious accelerating −0.75 m/s² (accelerating should be positive).
   - **What it means:** in over a fifth of the steps with the accelerate command, the car was slowing down. The fit assumes a command takes full effect within the same 0.1 s step, and on CARLA that isn't so.
   - **Suspected cause, not confirmed:** the car answers late (or ramps up), while the policy switches pedals often, so a step's speed change belongs to an earlier command. In a simulation, a one-step delay makes the fit fail with wrong signs, and an instant response doesn't.
