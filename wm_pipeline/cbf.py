@@ -345,6 +345,11 @@ class CBFSafetyFilter:
         self._last = (gt.timestep, state, u_safe)
         return u_safe
 
+    def note_executed(self, u: Action) -> None:
+        """Remember that `u` was executed at the last step instead of this filter's own answer (a shadow run)."""
+        timestep, state, _ = self._last
+        self._last = (timestep, state, u)
+
     @staticmethod
     def _distance(u: Action, u_nom: Action) -> float:
         """||u - u_nom||^2 with acc and steer each scaled by its range, so a step in either counts about the same."""

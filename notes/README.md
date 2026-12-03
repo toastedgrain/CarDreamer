@@ -276,5 +276,11 @@ Nothing in this folder is upstream CarDreamer code; the project brief is in `../
   | ignores traffic | 43 arrived, 17 crashed | 56 arrived, 4 crashed | 60 arrived |
 
   With 3 s gaps, driver ignoring traffic: 40 of 40 arrived. With traffic too dense to cross: the new filter never crashed, and waited until the time limit. This says the logic is sound; it does not predict CARLA's numbers.
-- **Not known yet:** anything on CARLA with the CBF on; how the real traffic moves; the braking of the group with the strongest brakes (only 5 braking steps in the data, which the pedal tests will fix).
+- **Second calibration on CARLA (2026-12-02): it worked.** The three cars are confirmed (3.71, 4.18 and 4.86 m long), 18 pedal tests and 10 policy episodes (all 10 reached the destination). The car strays at most 0.61 m from its route without a filter, far inside the 2.5 m corridor.
+  - Held-out speed error after 1 s: 0.29 m/s (3.71 m car), 0.87 (4.18 m), 0.88 (4.86 m). Heading error after 0.5 s: 1.4 degrees.
+  - **The fit is weak for two of the three cars,** and slightly unsafe for the first: in pedal test 1 the 3.71 m car needed 2.29 m to stop from 4.48 m/s, and the model without caution says 1.97 m. All three cars brake hard just before they stand still, which one constant brake strength can't describe.
+- **First CBF run on CARLA (2026-12-02, 500 steps, 1 episode): no collision, but it got stuck.** Time limit after 30 of about 62 m. Nothing passed the car condition at 337 of 501 steps, 314 actions were changed, and h_car fell to -2.59 m. No full run until this is understood.
+  - A rough simulation with the calibrated cars and traffic as dense as `tasks.yaml` asks for (6-8 m between spawns) also waits forever. That doesn't prove the cause: the summary has no step-by-step record.
+  - `scripts/trace_cbf.py` (new) records every step: the policy driving with the CBF only watching (shadow), then the CBF driving. Its file is enough to rerun the decisions on the laptop.
+- **Not known yet:** why the CBF got stuck; how the real traffic moves; the braking of the group with the strongest brakes (only 5 braking steps in the data, which the pedal tests will fix).
 - **Verify** on the laptop: `.venv/bin/pytest wm_pipeline -q` (188 passed).
