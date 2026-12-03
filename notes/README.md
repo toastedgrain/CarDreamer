@@ -220,7 +220,7 @@ Nothing in this folder is upstream CarDreamer code; the project brief is in `../
 - **Where the results are:** `notes/results/2026-11-11/<task>/` (`eval_stats.txt`, `metrics.jsonl`, `run_tail.txt`), pushed from the lab machine on 2026-12-02. Full logs are in `logdir/runner_2026-11-11_<task>.log` (gitignored).
 - **Verify,** on the lab machine from the repo root: `bash wm_pipeline/scripts/eval_and_push.sh --no-push --tag <new tag>`, then `cat notes/results/<tag>/*/eval_stats.txt`. New traffic gives slightly different numbers. On the laptop, `.venv/bin/pytest wm_pipeline -q` gives 104 passed.
 
-### Step 12: the CBF safety filter, and overtake support (2026-11-19; overtake ran on CARLA on 2026-12-02; the CBF's first version got stuck there, the new one of 2026-12-03 is tested in simulation)
+### Step 12: the CBF safety filter, and overtake support (2026-11-19; overtake ran on CARLA on 2026-12-02; the CBF's first version got stuck there, the new one of 2026-12-03 had 0 collisions in 186 episodes there but 16 timeouts)
 - **Goal:** 0 collisions on `carla_left_turn_hard` (4.22% with the policy alone, Step 11), using the mentor's safe set {cars, road boundaries}. Also run the pipeline on `carla_overtake` as a test of a new task.
 - **What was built** (design and the papers behind each choice: `cbf_design.md`):
   - `wm_pipeline/cbf.py`: `CBFSafetyFilter`. At every step it picks u_safe = argmin over the 15 discrete actions of ‖u − u_nom‖², subject to the discrete-time CBF condition h(x_{k+1}) ≥ (1 − γ) h(x_k) for two barriers:
@@ -304,5 +304,24 @@ Nothing in this folder is upstream CarDreamer code; the project brief is in `../
   - What this doesn't show: the simulated drivers aren't the real policy, and they always drive up to the crossing in a similar way. It says the logic works, not what the numbers on CARLA will be. 0 crashes in 220 still allows a true rate of up to 1.4% (95%).
   - The default keeps the 0.5 m margin, although 0.3 m waits less, because CARLA's cars will differ from the model more than the simulation's do.
 - **Known limits:** if the way out of a crossing is blocked by a stopped car, the filter may still prefer driving on (the left turn's exit has no other traffic). The filter takes about 16 ms per step on the laptop.
-- **Not known yet:** how the new version does on CARLA; whether the plans are known there as early as the BEV suggests (`trace_cbf.py` prints it); how much the weak brake fit of two of the three cars matters.
+- **Short test of the new CBF on CARLA (2026-12-03, `trace_cbf.py`, 16 episodes):** the other cars' plans were known 95% of the time (12,269 of 12,895).
+  - The CBF drove 4 episodes: 0 collisions, 3 arrived, 1 ran out of time.
+  - Closest pass to another car (gap between the outlines): 0.76 to 1.41 m with the CBF (4 episodes). With the policy alone, 0.15 m or less in 9 of 12 episodes, 0.58 to 0.83 m in the other 3. No episode had a collision.
+  - The episode that ran out of time had 15 cars in a row crossing the ego's way. Judged by where the cars really went, the first gap of 0.3 m or more for driving straight through from its waiting place came at step 438. Finishing takes at least 79 more steps, and the limit is 500. Starting from up to 8 m further back would have helped little. The CBF set off about 17 steps after that gap opened.
+- **Full run with the CBF on CARLA (2026-12-03, tag `cbf1`, 50,031 steps, default settings): 0 collisions, but 16 timeouts.**
+
+  | Left turn hard | Episodes | Success | Collision | Out of lane | Time limit | Avg speed (m/s) |
+  |---|---|---|---|---|---|---|
+  | Policy alone (Step 11) | 239 | 95.78% | 4.22% (10) | 0% | 0% | 2.98 |
+  | With the CBF | 186 | 91.40% (170) | **0%** | 0% | 8.60% (16) | 2.57 |
+
+  - Time limit counts as a failure: success means reaching the destination.
+  - Collisions: 10 of 239 against 0 of 186 is unlikely to be chance (Fisher's exact test, p = 0.003). 0 of 186 still allows a true rate of up to 1.6% (95%).
+  - The CBF changed 13,146 of the 50,031 actions (26%). Nothing passed the car condition at 8,228 steps (16%), in 92 of the 186 episodes.
+  - h_car fell below 0 at some point in 95 of the 186 episodes, and below -0.5 m in 9. Below -0.5 m means the prediction, which assumes the worst speeds, saw both backups touching a car; no car was touched. So the collisions stayed at 0 although the filter often could not keep its own condition.
+  - The 16 timeouts waited at the crossing: nothing passed the car condition at 172 to 349 of their 501 steps.
+  - In simulation 6% of the drives ran out of time, here 8.6% (95% range 5.4 to 13.5%).
+  - Results: `notes/results/cbf1/carla_left_turn_hard/`. The `cbf_smoke` folder is the first version's 500-step run.
+- **Later:** get rid of the timeouts without adding collisions. Ideas: `--cbf-margin 0.3` (simulation: 2% instead of 6% ran out of time, 0 crashes in 220); tighter speed ranges for the planned cars. Some episodes may leave no safe gap before the time limit.
+- **Not known yet:** how much the weak brake fit of two of the three cars matters.
 - **Verify** on the laptop: `.venv/bin/pytest wm_pipeline -q` (229 passed).

@@ -151,9 +151,9 @@ On the laptop (`wm_pipeline/tests/test_cbf.py`), with the filter's own models st
 
 In a simulation with the traffic recorded on CARLA: see the notes (Step 12).
 
-**Not yet tested on CARLA:** this version of the filter. `trace_cbf.py` prints how often the plans were known, which is
-the first thing to check. After that: how well the measured braking and throttle hold, and whether the plans arrive as
-early as they seem to in the BEV.
+On CARLA (2026-12-03, left turn hard, 186 episodes): 0 collisions (the policy alone: 10 in 239), but 16 episodes ran out
+of time, so the success rate fell from 95.78% to 91.40%. The plans were known 95% of the time. Details are in the notes
+(Step 12). Still open: fewer timeouts, and how well the measured braking and throttle hold.
 
 ## Settings to tune if needed (all flags of `run_carla_eval.py`)
 
