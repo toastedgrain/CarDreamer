@@ -1,0 +1,7 @@
+{
+  "task": "carla_overtake",
+  "checkpoint": "/home/researcher/checkpoints/cardreamer/overtake.ckpt",
+  "steps": 500,
+  "safety_filter": "identity",
+  "trained_steps": 790000
+}

@@ -1,0 +1,35 @@
+[CARLA] Connecting to Carla server at 2000...
+ * Serving Flask app 'car_dreamer.toolkit.monitor.monitor'
+ * Debug mode: off
+[31m[1mWARNING: This is a development server. Do not use it in a production deployment. Use a production WSGI server instead.[0m
+ * Running on all addresses (0.0.0.0)
+ * Running on http://127.0.0.1:9000
+ * Running on http://172.31.201.139:9000
+[33mPress CTRL+C to quit[0m
+[CARLA] Map Town04 loaded
+[CARLA] Traffic Manager Port: 8000
+task carla_overtake: steer values (-0.6, -0.2, 0.0, 0.2, 0.6)
+Encoder CNN shapes: {'birdeye_wpt': (128, 128, 3)}
+Encoder MLP shapes: {}
+Decoder CNN shapes: {'birdeye_wpt': (128, 128, 3)}
+Decoder MLP shapes: {}
+JAX devices (1): [CudaDevice(id=0)]
+Policy devices: cuda:0
+Train devices:  cuda:0
+Tracing train function.
+Optimizer model_opt has 28,280,963 variables.
+Optimizer actor_opt has 1,058,319 variables.
+Optimizer critic_opt has 1,181,439 variables.
+checkpoint ok: SHA-256 matches, all entries fit the agent, trained for 790000 steps
+[CARLA] Reset environment
+[CARLA] Environment reset
+Tracing policy function.
+Tracing policy function.
+[CARLA] Terminal condition triggered: destination_reached
+episode 1: 353 steps, score 858.2, destination_reached; 353/500 steps; actions matching upstream: 353
+[CARLA] Reset environment
+[CARLA] Environment reset
+[CARLA] Terminal condition triggered: destination_reached
+episode 2: 270 steps, score 888.7, destination_reached; 623/500 steps; actions matching upstream: 623
+DONE: all 623 latents and actions matched upstream's. Now run:
+python dreamerv3/eval_stats.py --logdir logdir/runner_overtake_smoke2_carla_overtake
