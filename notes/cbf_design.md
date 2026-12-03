@@ -9,7 +9,7 @@ episodes (Step 11), and the goal is 0 collisions.
 ```
 O_t, l  ->  encoder E  ->  x_t  ->  actor pi  ->  u_nom  ->  CBF filter  ->  u_safe  ->  env.step(u_safe)
                                                               ^
-                                    ground truth (every car's position, heading, velocity, outline) + the route l
+                                    ground truth (every car's position, heading, velocity, outline, plan) + the route l
 ```
 
 The world model never sees the ground truth. The filter never sees the latent x_t: it works on the simulator's state,
@@ -36,14 +36,39 @@ has crossing and oncoming traffic, so we use the same idea in a form that works 
   measured response of this car, made deliberately weaker (below).
 - The path starts along the ego's real heading and curves onto the route 4 m ahead (`RoutePath`), so the car's outline
   points where the car points.
-- Other cars keep their current velocity. A car that is speeding up or slowing down is also predicted at its measured
-  acceleration (over the last 3 steps), and both futures have to be safe: the left turn's traffic starts from a
-  standstill 24 m before the crossing.
-- clearance = distance between the cars' outlines, each outline covered by 3 circles (so it is a distance check, and
+- Other cars follow **their planned lane** (next section). A car without a known plan keeps its current velocity; if it
+  is speeding up or slowing down, it is also predicted at its measured acceleration, and both futures have to be safe.
+- clearance = distance between the cars' outlines, each outline covered by 5 circles (so it is a distance check, and
   slightly larger than the real box).
 - So h_car ≥ 0 means: *from here, braking or going leaves at least `margin` (0.5 m) around every car for 5 s.*
   Taking the max over two backups matters at a left turn. If the ego has already entered a crossing lane, braking
   would leave it standing in a car's path, which CARLA's cars never yield to, and going is the safe backup.
+
+**Where the other cars go: `planned_paths.py`.** On the left turn, a third of the traffic goes left, a third right and a
+third straight. Predicting them in straight lines made the ego wait forever: standing looked unsafe at 533 of the 646
+steps it stood there, and really was (a car closer than the 0.5 m margin) at 8.
+- The other cars are driven by CARLA's Traffic Manager, and CarDreamer reads its plan for every car every step, to draw
+  the orange lines in the BEV. The CBF uses the same plan, so it knows nothing the policy doesn't see.
+- The plan is a few waypoints. The points between them come from walking along CARLA's lanes. Where the road splits
+  beyond the plan, the car has to be avoided on every lane it could take.
+- The car's speed is not in the plan. It may slow down (2 m/s², to a stop) or speed up (2 m/s², to 9 m/s); the fastest
+  recorded car did 8.6. So at each moment it can be anywhere on a stretch of its lane, and the ego has to stay clear of
+  the whole stretch.
+
+**Never stop in a crossing: `off_the_lanes`.** The 5 s look-ahead alone let the ego stop in the middle of the crossing
+while it was empty. Then a car came, because CarDreamer keeps sending new ones. Two rules fix that, the same ones human
+drivers follow:
+1. **Don't stop in a crossing.** Braking only counts as safe if the ego then stands clear of every lane that crosses its
+   way, even while that lane is empty.
+2. **Once you are in, drive out.** When braking would leave the ego standing in the crossing, driving on is the only safe
+   way left, and it's only safe if the ego really does it. So the filter drives on even if the policy brakes.
+
+The lanes come from CarDreamer's spawn point for the traffic.
+
+An optional stronger rule (`--cbf-expect-new-cars 1`) also assumes that a new car may appear at that spawn point as soon
+as CarDreamer allows it. It's off by default. In normal simulated conditions neither version crashed, and this one ran
+out of time in 16% of drives instead of 6%. With conditions made worse on purpose, the default crashed in 3 of 210
+drives and this one in 0 of 120.
 
 **Road: `h_road`.** CarDreamer's own out-of-lane rule is distance from the route (episode ends at 3 m). We keep the
 point the ego reaches in 0.5 s inside a 2.5 m corridor:
@@ -75,11 +100,13 @@ pretrained actor and world model are discrete.
 
 If u_nom passes, it is executed unchanged: the filter only acts when it has to. If nothing passes both conditions,
 the road condition is dropped first (leaving the lane is better than a collision). If nothing passes the car condition
-either, the better backup is driven: its acc command (brake or go) until something passes again. These cases are counted in the results (`cbf/infeasible_steps`).
+either, the better backup is driven: its acc command (brake or go) until something passes again, steered so that the road
+condition holds if any steering does that. These cases are counted in the results (`cbf/infeasible_steps`).
 
 ## The models, and why there is a calibration step
 
-- **Collisions.** Each car moves along its path, as in Katriniok et al.: the ego along its route, the others as above.
+- **Collisions.** Each car moves along its path, as in Katriniok et al.: the ego along its route, the others along their
+  planned lanes.
   Steering doesn't enter h_car, because the route already says where the ego is going.
 - **Road.** The kinematic bicycle in the linearized form of He et al. and Yuan et al. (arXiv 2310.06553), where the yaw
   rate is proportional to speed · steer.
@@ -115,13 +142,18 @@ On the laptop (`wm_pipeline/tests/test_cbf.py`), with the filter's own models st
 - **policy steering off the road:** 8.8 m from the route without the filter, 2.35 m with it (corridor 2.5 m);
 - the calibration recovers known late-and-gradual cars from synthetic episodes;
 - a car that brakes weaker than the model by the expected amount still keeps its margin, and the last step's command,
-  speed and turning change how safe the same spot is.
+  speed and turning change how safe the same spot is;
+- a car that will turn off first is no danger, a car that will turn into the ego is, and a car that may do either has to
+  be safe for both;
+- standing on a crossing lane is unsafe even while it is empty, driving on over it is safe; once on it, the ego drives
+  out even if the policy brakes;
+- even when nothing is safe, the ego is steered back onto the road.
 
-A rough left-turn simulation with the measured cars is summarized in the notes (Step 12).
+In a simulation with the traffic recorded on CARLA: see the notes (Step 12).
 
-Not yet tested on CARLA. The real questions are how well the measured response holds, and what the other cars do (they
-can turn at the junction). The run reports how often the filter
-intervened and was infeasible, which is where to look if a collision remains.
+**Not yet tested on CARLA:** this version of the filter. `trace_cbf.py` prints how often the plans were known, which is
+the first thing to check. After that: how well the measured braking and throttle hold, and whether the plans arrive as
+early as they seem to in the BEV.
 
 ## Settings to tune if needed (all flags of `run_carla_eval.py`)
 
@@ -131,5 +163,8 @@ intervened and was infeasible, which is where to look if a collision remains.
 | `--cbf-horizon` | 5.0 s | see crossing cars earlier | more conservative |
 | `--cbf-gamma-car` | 0.3 | react later and harder (lower: earlier, gentler) | — |
 | `--cbf-max-offset` | 2.5 m | allow wider turns | less margin to CarDreamer's 3 m out-of-lane limit |
+| `--cbf-plan-speed-up`, `--cbf-plan-slow-down` | 2 m/s² | be safe against cars that change speed harder | more waiting; at 3 m/s² many simulated drives ran out of time |
+| `--cbf-plan-top-speed` | 9 m/s | be safe against faster cars | more waiting |
+| `--cbf-expect-new-cars` | 0 | 1: also be safe against cars that have not spawned yet | more waiting (16% of simulated drives ran out of time, 6% without it) |
 
 The trade-off to watch: removing collisions by waiting longer can turn some episodes into timeouts (500 steps).

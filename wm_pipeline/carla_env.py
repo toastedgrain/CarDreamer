@@ -10,12 +10,14 @@ Per the package rule, `car_dreamer` is imported only inside make_carla_env(). Ev
 with the same attributes, which is how the tests run without CARLA.
 """
 
-from typing import Dict, List, Tuple
+import math
+from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 
 from .actions import ActionConfig
-from .observation import GroundTruthState, VehicleState
+from .observation import GroundTruthState, TrafficEntry, VehicleState
+from .planned_paths import lanes_ahead, planned_paths
 
 
 class CarDreamerEnvAdapter:
@@ -39,10 +41,12 @@ class CarDreamerEnvAdapter:
             discrete_steer=tuple(config.action.discrete_steer),
         )
         self._was_reset = False
+        self._entry: Optional[TrafficEntry] = None
 
     def reset(self) -> Dict[str, np.ndarray]:
         obs = self._env.reset()
         self._was_reset = True
+        self._entry = self._traffic_entry()  # the same all episode: the lane map doesn't change
         return obs
 
     def step(self, action) -> Tuple[Dict[str, np.ndarray], float, bool, Dict]:
@@ -57,11 +61,11 @@ class CarDreamerEnvAdapter:
         """Exact state of the ego and the other cars at the current timestep."""
         self._require_reset()
         world = self._base._world
-        # These two are cached per step and filled when the BEV is drawn (birdeye_renderer.py:161-167), so the ground
+        # These three are cached per step and filled when the BEV is drawn (birdeye_renderer.py:161-182), so the ground
         # truth describes the same snapshot as the BEV. Velocities aren't cached, but in synchronous mode CARLA only
         # changes them on a tick. Upstream spawns and destroys cars before drawing (carla_base_env.py:142-147), so a
         # missing id below would mean that order changed, and a KeyError is the right response.
-        polygons, transforms = world.actor_polygons, world.actor_transforms
+        polygons, transforms, plans = world.actor_polygons, world.actor_transforms, world.actor_actions
         vehicles = {}
         for actor in world.actors:
             transform, velocity = transforms[actor.id], actor.get_velocity()
@@ -71,9 +75,30 @@ class CarDreamerEnvAdapter:
                 yaw_deg=float(transform.rotation.yaw),
                 velocity=np.array([velocity.x, velocity.y], dtype=np.float64),
                 polygon=np.array(polygons[actor.id], dtype=np.float64),
+                # Cars the Traffic Manager doesn't drive, such as the ego, are missing from actor_actions.
+                paths=planned_paths(plans.get(actor.id, [])),
             )
         ego = vehicles.pop(self._base.get_ego_vehicle().id)  # WorldManager's actor list includes the ego
-        return GroundTruthState(timestep=self._base.get_state()["timesteps"], ego=ego, others=tuple(vehicles.values()))
+        timestep = self._base.get_state()["timesteps"]
+        return GroundTruthState(timestep=timestep, ego=ego, others=tuple(vehicles.values()), entry=self._entry)
+
+    def _traffic_entry(self) -> Optional[TrafficEntry]:
+        """Where the task's traffic flow comes in (carla_wpt_fixed_env.py:40-64), or None if the task has no flow."""
+        transform, min_gap = getattr(self._base, "flow_transform", None), getattr(self._base._config, "min_flow_dist", None)
+        if transform is None or min_gap is None:
+            return None
+        position, yaw = np.array([transform.location.x, transform.location.y], dtype=np.float64), math.radians(transform.rotation.yaw)
+        forward, side = np.array([math.cos(yaw), math.sin(yaw)]), np.array([-math.sin(yaw), math.cos(yaw)])
+        ahead, across = 4.9 / 2 * forward, 2.03 / 2 * side  # CarDreamer's longest Audi: which one comes next is unknown
+        car = VehicleState(
+            actor_id=-1,  # no CARLA actor has a negative id
+            position=position,
+            yaw_deg=float(transform.rotation.yaw),
+            velocity=np.zeros(2),
+            polygon=position + np.stack([ahead + across, ahead - across, -ahead - across, -ahead + across]),
+            paths=lanes_ahead(self._base._world.carla_map.get_waypoint(transform.location)),
+        )
+        return TrafficEntry(car=car, min_gap=float(min_gap))
 
     def _require_reset(self) -> None:
         if not self._was_reset:

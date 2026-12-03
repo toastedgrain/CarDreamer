@@ -19,7 +19,7 @@ import numpy as np
 
 from wm_pipeline.carla_env import make_carla_env, run_then_exit
 from wm_pipeline.cbf import CBFSafetyFilter
-from wm_pipeline.cbf_trace import TracingFilter, append_episode
+from wm_pipeline.cbf_trace import TracingFilter, append_episode, plans_known
 from wm_pipeline.dreamer_agent import PRETRAINED_CHECKPOINTS, avoid_rtx5080_compile_crash, load_pretrained_agent, pretrained_checkpoint
 from wm_pipeline.ego_model import EgoModel
 from wm_pipeline.encoder import DreamerEncoder
@@ -59,7 +59,10 @@ def main():
             log = run_episode(env, encoder, planner, safety_filter=tracing, seed=rng)
             append_episode(out, tracing, env.action_config, log.terminal_reason)
             statuses = dict(Counter(row["status"] for row in tracing.rows))
-            print(f"{'policy drives' if shadow else 'CBF drives'}, episode {i + 1}/{n_episodes}: {log.length} steps, {log.terminal_reason}; the CBF's answers: {statuses}", flush=True)
+            known, seen = plans_known(tracing.rows)
+            driver = "policy drives" if shadow else "CBF drives"
+            print(f"{driver}, episode {i + 1}/{n_episodes}: {log.length} steps, {log.terminal_reason}; the CBF's answers: {statuses}", flush=True)
+            print(f"    the other cars' plans were known {known} of {seen} times", flush=True)
     print(f"DONE: saved {args.shadow_episodes + args.cbf_episodes} episodes to {out}")
 
 

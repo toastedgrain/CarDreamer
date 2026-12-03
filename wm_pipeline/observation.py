@@ -15,7 +15,7 @@ and no network consumes these arrays directly.
 """
 
 from dataclasses import dataclass
-from typing import Mapping, Sequence, Tuple, Union
+from typing import Mapping, Optional, Sequence, Tuple, Union
 
 import numpy as np
 
@@ -97,16 +97,29 @@ class VehicleState:
     yaw_deg: float  # heading [deg], CARLA convention
     velocity: np.ndarray  # (2,) float64: vx, vy [m/s]
     polygon: np.ndarray  # (4, 2) float64: bounding-box corners x, y [m], same format as WorldManager.actor_polygons
+    paths: Tuple[np.ndarray, ...] = ()  # lines it may follow (planned_paths.py), (M, 2) float64 each; empty if unknown
 
     def __post_init__(self):
         _check_array("position", self.position, (2,), np.float64)
         _check_array("velocity", self.velocity, (2,), np.float64)
         _check_array("polygon", self.polygon, (4, 2), np.float64)
+        if not isinstance(self.paths, tuple):
+            raise TypeError(f"paths must be a tuple of arrays, got {type(self.paths).__name__}")
+        for path in self.paths:
+            _check_array("paths", path, (None, 2), np.float64)
 
     @property
     def speed(self) -> float:
         """Speed [m/s], the norm of the velocity."""
         return float(np.linalg.norm(self.velocity))
+
+
+@dataclass(frozen=True)
+class TrafficEntry:
+    """Where the simulator lets new cars in, so the CBF can expect them before they are there."""
+
+    car: VehicleState  # a standing car at the entry; its paths are all the lanes a car from there may take
+    min_gap: float  # a new car appears only when the last one is at least this far from the entry [m]
 
 
 @dataclass(frozen=True)
@@ -116,6 +129,7 @@ class GroundTruthState:
     timestep: int
     ego: VehicleState
     others: Tuple[VehicleState, ...]  # every other car; how many changes as cross-traffic spawns and despawns
+    entry: Optional[TrafficEntry] = None  # None if the task lets no new cars in
 
     def __post_init__(self):
         if not isinstance(self.others, tuple):

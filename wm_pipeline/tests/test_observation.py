@@ -5,7 +5,7 @@ import dataclasses
 import numpy as np
 import pytest
 
-from wm_pipeline.observation import GroundTruthState, Observation, RouteInstruction, VehicleState, make_observation
+from wm_pipeline.observation import GroundTruthState, Observation, RouteInstruction, TrafficEntry, VehicleState, make_observation
 
 
 def _raw_obs():
@@ -102,3 +102,22 @@ def test_ground_truth_holds_ego_and_others():
 def test_ground_truth_rejects_ego_in_others():
     with pytest.raises(ValueError, match="ego"):
         GroundTruthState(timestep=0, ego=_vehicle(1), others=(_vehicle(1), _vehicle(2)))
+
+
+def test_a_cars_paths_are_lists_of_points():
+    def with_paths(paths):
+        return VehicleState(actor_id=1, position=np.zeros(2), yaw_deg=0.0, velocity=np.zeros(2), polygon=np.zeros((4, 2)), paths=paths)
+
+    assert with_paths((np.zeros((5, 2)),)).paths[0].shape == (5, 2)
+    assert VehicleState(actor_id=1, position=np.zeros(2), yaw_deg=0.0, velocity=np.zeros(2), polygon=np.zeros((4, 2))).paths == ()
+    with pytest.raises(TypeError):
+        with_paths([np.zeros((5, 2))])  # a tuple, so the state stays unchangeable
+    with pytest.raises(ValueError):
+        with_paths((np.zeros((5, 3)),))
+
+
+def test_the_traffic_entry_is_optional():
+    car = VehicleState(actor_id=1, position=np.zeros(2), yaw_deg=0.0, velocity=np.zeros(2), polygon=np.zeros((4, 2)))
+    assert GroundTruthState(timestep=0, ego=car, others=()).entry is None
+    entry = TrafficEntry(car=dataclasses.replace(car, actor_id=-1), min_gap=6.0)
+    assert GroundTruthState(timestep=0, ego=car, others=(), entry=entry).entry.min_gap == 6.0

@@ -1,14 +1,17 @@
 """Tests for the CBF recorder: what it saves must be enough to rerun the filter's decisions without CARLA."""
 
+from dataclasses import replace
+
+import numpy as np
 import pytest
 
 from wm_pipeline.actions import Action
 from wm_pipeline.cbf import CBFSafetyFilter
-from wm_pipeline.cbf_trace import TracingFilter, append_episode, filter_inputs, load_trace
+from wm_pipeline.cbf_trace import TracingFilter, append_episode, filter_inputs, load_trace, plans_known
 from wm_pipeline.mock_env import MockCarDreamerEnv
-from wm_pipeline.observation import GroundTruthState
+from wm_pipeline.observation import GroundTruthState, TrafficEntry
 from wm_pipeline.runner import run_episode
-from wm_pipeline.tests.test_cbf import ACCELERATE, ACTIONS, BRAKE, MODEL, car, straight_route
+from wm_pipeline.tests.test_cbf import ACCELERATE, ACTIONS, BRAKE, MODEL, car, line, straight_route
 
 pytestmark = pytest.mark.filterwarnings("ignore:.*truncated to dtype int32.*")
 
@@ -63,7 +66,8 @@ def test_a_saved_episode_can_be_rerun_with_the_same_decisions(tmp_path, shadow):
     for speed in (5.0, 3.0):  # two episodes, saved one after the other
         for t in range(6):
             crossing = car(7, 20.0 - t, 2.0 - 0.1 * t, yaw_deg=200.0, speed=4.0 + 0.2 * t)
-            see(tracing, t, ACCELERATE, 3.0 + 0.1 * speed * t, speed, (*WALL, crossing))
+            planned = replace(car(8, 6.0, -15.0 + t, yaw_deg=90.0, speed=10.0), paths=(line((6.0, -12.0), (6.0, 0.0), (40.0, 0.0)),))
+            see(tracing, t, ACCELERATE, 3.0 + 0.1 * speed * t, speed, (*WALL, crossing, planned))
         append_episode(path, tracing, ACTIONS, "is_collision")
     episodes = load_trace(path)
     assert [(e["shadow"], e["reason"], len(e["steps"])) for e in episodes] == [(shadow, "is_collision", 6)] * 2
@@ -74,6 +78,42 @@ def test_a_saved_episode_can_be_rerun_with_the_same_decisions(tmp_path, shadow):
             for key in ("h_car", "h_road"):
                 assert again.rows[-1][key] == pytest.approx(row[key], abs=2e-3)
             assert [again.rows[-1][k] for k in ("t", "status", "proposed", "executed")] == [row[k] for k in ("t", "status", "proposed", "executed")]
+
+
+def test_the_planned_paths_are_saved_and_old_recordings_without_them_still_load():
+    tracing = TracingFilter(CBFSafetyFilter(MODEL), shadow=False)
+    paths = (line((6.0, -12.0), (6.0, 0.0)), line((6.0, -12.0), (9.0, -12.0)))
+    see(tracing, 0, ACCELERATE, 0.0, 5.0, (replace(car(8, 6.0, -15.0), paths=paths), car(9, 30.0, 0.0)))
+    row, episode = tracing.rows[0], {"discrete_acc": ACTIONS.discrete_acc, "discrete_steer": ACTIONS.discrete_steer}
+    _, gt, _ = filter_inputs(episode, row)
+    assert [len(c.paths) for c in gt.others] == [2, 0]
+    for saved, path in zip(gt.others[0].paths, paths):
+        np.testing.assert_allclose(saved, path, atol=1e-2)
+    del row["paths"]
+    _, gt, _ = filter_inputs(episode, row)
+    assert [c.paths for c in gt.others] == [(), ()]
+
+
+def test_the_traffic_entry_is_saved():
+    tracing = TracingFilter(CBFSafetyFilter(MODEL), shadow=False)
+    lane = line((0.0, -100.0), (0.0, 50.0))
+    gt = GroundTruthState(0, car(0, 0.0, 0.0), (), entry=TrafficEntry(car=car(-1, 0.0, -100.0, yaw_deg=90.0, paths=(lane,)), min_gap=6.0))
+    tracing(Action.from_index(ACCELERATE, ACTIONS), gt, straight_route(0.0))
+    episode = {"discrete_acc": ACTIONS.discrete_acc, "discrete_steer": ACTIONS.discrete_steer}
+    _, again, _ = filter_inputs(episode, tracing.rows[0])
+    assert again.entry.min_gap == 6.0
+    np.testing.assert_allclose(again.entry.car.polygon, gt.entry.car.polygon, atol=1e-4)
+    np.testing.assert_allclose(again.entry.car.paths[0], lane, atol=1e-2)
+    del tracing.rows[0]["entry"]
+    assert filter_inputs(episode, tracing.rows[0])[1].entry is None  # older recordings
+
+
+def test_counts_how_often_the_other_cars_plans_were_known():
+    tracing = TracingFilter(CBFSafetyFilter(MODEL), shadow=False)
+    with_plan = replace(car(8, 6.0, -15.0), paths=(line((6.0, -12.0), (6.0, 0.0)),))
+    for t, others in enumerate([(), (car(8, 6.0, -15.0),), (with_plan, car(9, 30.0, 0.0)), (with_plan,)]):
+        see(tracing, t, ACCELERATE, 0.0, 5.0, others)
+    assert plans_known(tracing.rows) == (2, 4)  # of 4 times a car was seen, its plan was known 2 times
 
 
 def test_records_a_whole_episode_in_the_pipeline(encoder, planner):

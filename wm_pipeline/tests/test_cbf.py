@@ -12,11 +12,11 @@ import numpy as np
 import pytest
 
 from wm_pipeline.actions import Action, ActionConfig
-from wm_pipeline.cbf import CBFConfig, CBFSafetyFilter, RoutePath, covering_circles, distance_to_polyline, footprint
+from wm_pipeline.cbf import CBFConfig, CBFSafetyFilter, PlannedCars, RoutePath, covering_circles, distance_to_polyline, footprint
 from wm_pipeline.cbf_calibration import RouteOffsetRecorder, drive_fixed_commands, response_report
 from wm_pipeline.ego_model import EgoModel, EgoState, PedalResponse, SteeringResponse
 from wm_pipeline.mock_env import MockCarDreamerEnv
-from wm_pipeline.observation import GroundTruthState, Observation, RouteInstruction, VehicleState
+from wm_pipeline.observation import GroundTruthState, Observation, RouteInstruction, TrafficEntry, VehicleState
 from wm_pipeline.runner import EpisodeLog, StepRecord, run_episode
 
 pytestmark = pytest.mark.filterwarnings("ignore:.*truncated to dtype int32.*")
@@ -40,7 +40,7 @@ def index(acc, steer):
 ACCELERATE, COAST, BRAKE = index(2.0, 0.0), index(0.0, 0.0), index(-2.0, 0.0)
 
 
-def car(actor_id, x, y, yaw_deg=0.0, speed=0.0, length=4.0, width=1.8):
+def car(actor_id, x, y, yaw_deg=0.0, speed=0.0, length=4.0, width=1.8, paths=()):
     """A VehicleState with its outline built the way WorldManager builds it (world_manager.py:279-304)."""
     yaw = math.radians(yaw_deg)
     l, w = length / 2, width / 2
@@ -48,7 +48,7 @@ def car(actor_id, x, y, yaw_deg=0.0, speed=0.0, length=4.0, width=1.8):
     rotation = np.array([[math.cos(yaw), -math.sin(yaw)], [math.sin(yaw), math.cos(yaw)]])
     polygon = (rotation @ local).T + np.array([x, y])
     velocity = speed * np.array([math.cos(yaw), math.sin(yaw)])
-    return VehicleState(actor_id=actor_id, position=np.array([x, y], float), yaw_deg=float(yaw_deg), velocity=velocity, polygon=polygon)
+    return VehicleState(actor_id=actor_id, position=np.array([x, y], float), yaw_deg=float(yaw_deg), velocity=velocity, polygon=polygon, paths=tuple(paths))
 
 
 def straight_route(ego_x, y=0.0, n=60, spacing=1.0):
@@ -224,8 +224,9 @@ def test_a_less_reliable_pedal_makes_the_same_spot_less_safe(slack):
 # --- the filter remembers the last step, because the car answers late -------------------------------------------------
 
 
-def _step(cbf, t, nominal, x, speed, others):
-    return cbf(Action.from_index(nominal, ACTIONS), GroundTruthState(timestep=t, ego=car(0, x, 0.0, 0.0, speed), others=others), straight_route(x))
+def _step(cbf, t, nominal, x, speed, others, traffic_entry=None):
+    gt = GroundTruthState(timestep=t, ego=car(0, x, 0.0, 0.0, speed), others=others, entry=traffic_entry)
+    return cbf(Action.from_index(nominal, ACTIONS), gt, straight_route(x))
 
 
 def test_what_was_commanded_last_step_changes_how_safe_the_same_spot_is():
@@ -312,6 +313,169 @@ def test_a_new_episode_forgets_how_the_other_cars_moved():
     assert used.history[-1].h_car == fresh.history[-1].h_car
 
 
+# --- other cars whose plan is known -----------------------------------------------------------------------------------
+
+
+def line(*corners):
+    """A path through the corners, with a point every metre, like planned_paths gives."""
+    points = [np.array(corners[0], float)]
+    for a, b in zip(corners[:-1], corners[1:]):
+        a, b = np.array(a, float), np.array(b, float)
+        n = int(round(np.linalg.norm(b - a)))
+        points += [a + (b - a) * i / n for i in range(1, n + 1)]
+    return np.stack(points)
+
+
+def how_safe(other, ego_speed=0.0):
+    """h_car for an ego at the origin, pointing along +x."""
+    cbf = CBFSafetyFilter(MODEL)
+    cbf(Action.from_index(COAST, ACTIONS), GroundTruthState(0, car(0, 0.0, 0.0, speed=ego_speed), (other,)), straight_route(0.0))
+    return cbf.history[-1].h_car
+
+
+# A car coming from the side, straight at the ego, 1.3 s away. Its plan may be to turn off first, or to keep coming.
+COMING = car(1, 1.0, -11.0, yaw_deg=90.0, speed=6.0)
+TURNS_OFF = line((1.0, -11.0), (1.0, -7.0), (51.0, -7.0))
+KEEPS_COMING = line((1.0, -11.0), (1.0, 39.0))
+
+
+def test_a_car_that_will_turn_off_first_is_no_danger():
+    assert how_safe(COMING) < 0  # without a plan it is expected to keep straight on, into the ego
+    assert how_safe(replace(COMING, paths=(KEEPS_COMING,))) < 0
+    assert how_safe(replace(COMING, paths=(TURNS_OFF,))) > 2.0
+
+
+def test_a_car_that_will_turn_into_the_ego_is_a_danger():
+    passing = car(1, -4.0, -8.0, yaw_deg=0.0, speed=5.0)  # drives past the ego, 8 m to its side
+    assert how_safe(passing) > 2.0
+    assert how_safe(replace(passing, paths=(line((-4.0, -8.0), (0.0, -8.0), (0.0, 42.0)),))) < 0
+
+
+def test_a_car_that_may_take_several_lanes_must_be_safe_in_all_of_them():
+    off, on = how_safe(replace(COMING, paths=(TURNS_OFF,))), how_safe(replace(COMING, paths=(KEEPS_COMING,)))
+    assert how_safe(replace(COMING, paths=(TURNS_OFF, KEEPS_COMING))) == pytest.approx(min(off, on))
+
+
+def test_a_standing_car_may_set_off_along_its_plan():
+    waiting = car(1, 1.0, -6.0, yaw_deg=90.0)
+    assert how_safe(waiting) > 1.5  # without a plan it is expected to stay where it is, about 2 m clear of the ego
+    assert how_safe(replace(waiting, paths=(line((1.0, -6.0), (1.0, 44.0)),))) < 0
+
+
+def test_a_planned_car_may_be_anywhere_between_slowing_down_and_speeding_up():
+    ahead = replace(car(1, 0.0, 0.0, speed=6.0), paths=(line((1.0, 0.0), (60.0, 0.0)),))
+    cars = PlannedCars([ahead], CBFConfig(plan_speed_up=3.0, plan_slow_down=3.0, plan_top_speed=9.0, n_circles=1))
+    radius = math.hypot(2.0, 0.9)  # one circle around a 4.0 x 1.8 m car
+
+    def gap(t, x):  # from the car's circle to a point at (x, 0), t seconds from now; 0.5 m: the spacing of the places
+        return cars.clearance(np.array([t]), np.array([[[x, 0.0]]]), 0.0) + radius
+
+    # After 2 s: 12 - 6 m if it slows down at 3 m/s^2, 1 s x 7.5 m/s + 1 s x 9 m/s if it speeds up and reaches 9 m/s.
+    for x in (6.0, 9.0, 12.0, 16.5):
+        assert gap(2.0, x) == pytest.approx(0.0, abs=0.26)
+    assert gap(2.0, 3.0) == pytest.approx(3.0, abs=0.51)
+    assert gap(2.0, 20.0) == pytest.approx(3.5, abs=0.51)
+    assert gap(4.0, 4.0) == pytest.approx(2.0, abs=0.51)  # it stopped after 6 m and stays there
+
+
+def test_a_car_without_a_plan_is_predicted_next_to_one_with_a_plan():
+    cbf = CBFSafetyFilter(MODEL)
+    for others in ((COMING,), (COMING, replace(COMING, actor_id=2, paths=(TURNS_OFF,)))):
+        cbf(Action.from_index(COAST, ACTIONS), GroundTruthState(0, car(0, 0.0, 0.0), others), straight_route(0.0))
+        assert cbf.history[-1].h_car == pytest.approx(how_safe(COMING))
+
+
+def test_far_away_planned_cars_do_not_matter():
+    far = replace(car(1, 200.0, 0.0, speed=5.0), paths=(line((200.0, 0.0), (245.0, 0.0)),))
+    assert how_safe(far) == CBFConfig().h_cap
+
+
+# --- cars that are not there yet --------------------------------------------------------------------------------------
+
+
+def entry(x, y, yaw_deg, *lanes, min_gap=6.0):
+    return TrafficEntry(car=car(-1, x, y, yaw_deg=yaw_deg, length=4.9, width=2.0, paths=lanes), min_gap=min_gap)
+
+
+def how_safe_with_entry(ego_x, traffic_entry, *others, ego_speed=0.0, expect_new_cars=1):
+    cbf = CBFSafetyFilter(MODEL, CBFConfig(plan_speed_up=3.0, plan_slow_down=3.0, expect_new_cars=expect_new_cars))
+    gt = GroundTruthState(0, car(0, ego_x, 0.0, speed=ego_speed), tuple(others), entry=traffic_entry)
+    cbf(Action.from_index(COAST, ACTIONS), gt, straight_route(ego_x))
+    return cbf.history[-1].h_car
+
+
+FAR_CROSSING = entry(0.0, -100.0, 90.0, line((0.0, -100.0), (0.0, 50.0)))  # a lane across the route at x = 0; new cars need over 10 s
+
+
+def test_standing_on_a_crossing_lane_is_unsafe_even_while_it_is_empty():
+    blocked_ahead = car(1, 7.5, 0.0)  # a stopped car, so driving on is no way out
+    assert how_safe_with_entry(0.0, None, blocked_ahead) > 0
+    assert how_safe_with_entry(0.0, FAR_CROSSING, blocked_ahead) < 0
+    assert how_safe_with_entry(-6.0, FAR_CROSSING, blocked_ahead) > 0  # standing before the lane is fine
+
+
+def test_driving_on_over_an_empty_crossing_lane_is_safe():
+    assert how_safe_with_entry(0.0, FAR_CROSSING, ego_speed=3.0) > 0
+
+
+@pytest.mark.parametrize("nominal", [BRAKE, COAST])
+def test_once_in_a_crossing_it_drives_out_even_if_the_policy_stops(nominal):
+    cbf = CBFSafetyFilter(MODEL)
+    u = _step(cbf, 0, nominal, 0.0, 2.0, (), FAR_CROSSING)  # on the lane, which is empty
+    assert u.acc == 2.0
+    assert cbf.history[-1].status == "changed"
+
+
+def test_before_a_crossing_it_may_still_stop():
+    assert _step(CBFSafetyFilter(MODEL), 0, BRAKE, -8.0, 2.0, (), FAR_CROSSING).acc == -2.0  # stops 4 m before the lane
+    assert _step(CBFSafetyFilter(MODEL), 0, BRAKE, -3.8, 0.0, (), FAR_CROSSING).acc == -2.0  # stands 0.8 m before it
+
+
+def test_a_lane_in_the_egos_own_direction_is_no_crossing():
+    own_lane = entry(-100.0, 0.0, 0.0, line((-100.0, 0.0), (50.0, 0.0)))
+    assert how_safe_with_entry(0.0, own_lane, car(1, 7.5, 0.0)) == pytest.approx(how_safe_with_entry(0.0, None, car(1, 7.5, 0.0)))
+
+
+def test_oncoming_traffic_counts_as_crossing():
+    oncoming = entry(100.0, 0.0, 180.0, line((100.0, 0.0), (-50.0, 0.0)))
+    assert how_safe_with_entry(0.0, oncoming, car(1, 7.5, 0.0)) < 0
+
+
+NEAR_CROSSING = entry(0.0, -9.0, 90.0, line((0.0, -9.0), (0.0, 50.0)))
+
+
+def test_a_new_car_may_appear_at_the_entry_now():
+    assert how_safe_with_entry(0.0, FAR_CROSSING) > 0  # the ego can still drive off the lane ...
+    assert how_safe_with_entry(0.0, NEAR_CROSSING) < 0  # ... but not before a car that appears this close
+
+
+def test_new_cars_are_only_expected_if_asked_for():
+    assert how_safe_with_entry(-9.0, NEAR_CROSSING, ego_speed=4.0) < how_safe_with_entry(-9.0, NEAR_CROSSING, ego_speed=4.0, expect_new_cars=0)
+    assert how_safe_with_entry(0.0, NEAR_CROSSING, expect_new_cars=0) == pytest.approx(how_safe_with_entry(0.0, FAR_CROSSING, expect_new_cars=0))
+    # Never stopping in the crossing doesn't depend on it.
+    assert how_safe_with_entry(0.0, NEAR_CROSSING, car(1, 7.5, 0.0), expect_new_cars=0) < 0
+    assert CBFConfig().expect_new_cars == 0
+
+
+def test_a_new_car_appears_only_when_the_last_one_is_far_enough_away():
+    # The last car has just come in and turns off, so it is no danger itself, but the next one has to wait for it.
+    last = car(1, 0.0, -9.0, yaw_deg=90.0, paths=(line((0.0, -9.0), (0.0, -8.0), (-45.0, -8.0)),))
+    assert how_safe_with_entry(0.0, NEAR_CROSSING) < 0 < how_safe_with_entry(0.0, NEAR_CROSSING, last)
+
+
+def test_a_last_car_that_stays_near_the_entry_keeps_new_cars_out():
+    parked = car(1, 0.0, -10.0, yaw_deg=90.0, paths=(line((0.0, -9.5), (0.0, -8.5), (-45.0, -8.5)),))
+    wide_gap = entry(0.0, -9.0, 90.0, line((0.0, -9.0), (0.0, 50.0)), min_gap=500.0)  # not reached in any time that matters
+    assert how_safe_with_entry(0.0, wide_gap, parked) > 0
+
+
+def test_cars_that_have_not_been_placed_yet_do_not_hold_up_the_next_one():
+    # CARLA reports a car at the map's origin for one step after it spawns; that is not "near the entry".
+    origin = car(1, 0.0, 0.0, paths=(line((0.0, 0.0), (9.0, 0.0)),))
+    shifted = entry(100.0, -9.0, 90.0, line((100.0, -9.0), (100.0, 50.0)))
+    assert how_safe_with_entry(100.0, shifted, origin) == pytest.approx(how_safe_with_entry(100.0, shifted))
+
+
 def test_stopping_in_the_path_of_a_car_four_seconds_away_is_already_unsafe():
     # The ego creeps with its front in the crossing lane; the car needs 28 / 7 = 4 s. Braking there would get it hit.
     braking = CBFSafetyFilter(replace(MODEL, cars=(replace(CAR, now={**CAR.now, 2.0: -5.0}, before={**CAR.before, 2.0: 0.0}, go_slack=0.0),)))
@@ -330,6 +494,15 @@ def test_when_nothing_is_safe_it_commits_to_the_better_backup():
         chosen.append(u.acc)
     assert all(d.status == "infeasible" and d.h_car < 0 for d in cbf.history)
     assert chosen == [-2.0] * 8
+
+
+def test_even_when_nothing_is_safe_it_stays_on_the_road():
+    # As in test_the_road_barrier_turns_the_ego_back_towards_its_route, but with a car that can't be avoided right ahead.
+    cbf = CBFSafetyFilter(MODEL)
+    gt = GroundTruthState(timestep=0, ego=car(0, 0.0, 2.2, 10.0, 5.0), others=(car(1, 5.0, 2.2),))
+    u = cbf(Action.from_index(index(0.0, 0.6), ACTIONS), gt, straight_route(0.0))
+    assert cbf.history[-1].status == "infeasible"
+    assert u.steer < 0
 
 
 def test_a_car_that_was_not_calibrated_is_refused():

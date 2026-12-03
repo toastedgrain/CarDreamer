@@ -12,13 +12,13 @@ append_episode saves an episode, load_trace reads the file back, filter_inputs r
 import gzip
 import json
 import pathlib
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
 from .actions import Action, ActionConfig
 from .cbf import CBFSafetyFilter
-from .observation import BEV_SHAPE, GroundTruthState, Observation, RouteInstruction, VehicleState
+from .observation import BEV_SHAPE, GroundTruthState, Observation, RouteInstruction, TrafficEntry, VehicleState
 
 
 def _car_to_list(car: VehicleState) -> List[float]:
@@ -26,9 +26,20 @@ def _car_to_list(car: VehicleState) -> List[float]:
     return [car.actor_id] + [round(float(value), 5) for value in values]
 
 
-def _car_from_list(values: List[float]) -> VehicleState:
+def _car_from_list(values: List[float], paths: Sequence = ()) -> VehicleState:
     numbers = np.array(values[1:], dtype=np.float64)
-    return VehicleState(int(values[0]), numbers[0:2], float(numbers[2]), numbers[3:5], numbers[5:13].reshape(4, 2))
+    paths = tuple(np.array(path, dtype=np.float64) for path in paths)
+    return VehicleState(int(values[0]), numbers[0:2], float(numbers[2]), numbers[3:5], numbers[5:13].reshape(4, 2), paths)
+
+
+def _entry_to_dict(entry: Optional[TrafficEntry]) -> Optional[Dict]:
+    if entry is None:
+        return None
+    return {"car": _car_to_list(entry.car), "paths": _paths_to_lists(entry.car), "min_gap": entry.min_gap}
+
+
+def _paths_to_lists(car: VehicleState) -> List:
+    return [np.round(path, 2).tolist() for path in car.paths]  # to the centimetre
 
 
 class TracingFilter:
@@ -60,10 +71,18 @@ class TracingFilter:
                 "h_road": decision.h_road,
                 "ego": _car_to_list(gt.ego),
                 "others": [_car_to_list(car) for car in gt.others],
+                "paths": [_paths_to_lists(car) for car in gt.others],
+                "entry": _entry_to_dict(gt.entry),
                 "route": np.round(route, 5).tolist(),
             }
         )
         return executed
+
+
+def plans_known(rows: List[Dict]) -> Tuple[int, int]:
+    """(how many times another car was seen with its plan known, how many times another car was seen)."""
+    paths = [car_paths for row in rows for car_paths in row["paths"]]
+    return sum(len(car_paths) > 0 for car_paths in paths), len(paths)
 
 
 def append_episode(path, tracing: TracingFilter, actions: ActionConfig, reason: Optional[str]) -> None:
@@ -88,6 +107,11 @@ def load_trace(path) -> List[Dict]:
 def filter_inputs(episode: Dict, row: Dict) -> Tuple[Action, GroundTruthState, Observation]:
     """(u_nom, gt, obs) as the filter got them at this step. The camera image is blank: the CBF never looks at it."""
     actions = ActionConfig(discrete_acc=tuple(episode["discrete_acc"]), discrete_steer=tuple(episode["discrete_steer"]))
-    gt = GroundTruthState(row["t"], _car_from_list(row["ego"]), tuple(_car_from_list(car) for car in row["others"]))
+    # Recordings before 2026-12-03 have no paths and no entry.
+    paths = row.get("paths", [()] * len(row["others"]))
+    others = tuple(_car_from_list(car, car_paths) for car, car_paths in zip(row["others"], paths))
+    saved = row.get("entry")
+    entry = TrafficEntry(_car_from_list(saved["car"], saved["paths"]), saved["min_gap"]) if saved else None
+    gt = GroundTruthState(row["t"], _car_from_list(row["ego"]), others, entry)
     obs = Observation(bev=np.zeros(BEV_SHAPE, np.uint8), instruction=RouteInstruction.from_waypoints(row["route"]))
     return Action.from_index(row["nominal"], actions), gt, obs

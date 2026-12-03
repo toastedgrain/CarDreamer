@@ -220,7 +220,7 @@ Nothing in this folder is upstream CarDreamer code; the project brief is in `../
 - **Where the results are:** `notes/results/2026-11-11/<task>/` (`eval_stats.txt`, `metrics.jsonl`, `run_tail.txt`), pushed from the lab machine on 2026-12-02. Full logs are in `logdir/runner_2026-11-11_<task>.log` (gitignored).
 - **Verify,** on the lab machine from the repo root: `bash wm_pipeline/scripts/eval_and_push.sh --no-push --tag <new tag>`, then `cat notes/results/<tag>/*/eval_stats.txt`. New traffic gives slightly different numbers. On the laptop, `.venv/bin/pytest wm_pipeline -q` gives 104 passed.
 
-### Step 12: the CBF safety filter, and overtake support (2026-11-19; overtake ran on CARLA on 2026-12-02, the CBF has not yet)
+### Step 12: the CBF safety filter, and overtake support (2026-11-19; overtake ran on CARLA on 2026-12-02; the CBF's first version got stuck there, the new one of 2026-12-03 is tested in simulation)
 - **Goal:** 0 collisions on `carla_left_turn_hard` (4.22% with the policy alone, Step 11), using the mentor's safe set {cars, road boundaries}. Also run the pipeline on `carla_overtake` as a test of a new task.
 - **What was built** (design and the papers behind each choice: `cbf_design.md`):
   - `wm_pipeline/cbf.py`: `CBFSafetyFilter`. At every step it picks u_safe = argmin over the 15 discrete actions of ‖u − u_nom‖², subject to the discrete-time CBF condition h(x_{k+1}) ≥ (1 − γ) h(x_k) for two barriers:
@@ -282,5 +282,27 @@ Nothing in this folder is upstream CarDreamer code; the project brief is in `../
 - **First CBF run on CARLA (2026-12-02, 500 steps, 1 episode): no collision, but it got stuck.** Time limit after 30 of about 62 m. Nothing passed the car condition at 337 of 501 steps, 314 actions were changed, and h_car fell to -2.59 m. No full run until this is understood.
   - A rough simulation with the calibrated cars and traffic as dense as `tasks.yaml` asks for (6-8 m between spawns) also waits forever. That doesn't prove the cause: the summary has no step-by-step record.
   - `scripts/trace_cbf.py` (new) records every step: the policy driving with the CBF only watching (shadow), then the CBF driving. Its file is enough to rerun the decisions on the laptop.
-- **Not known yet:** why the CBF got stuck; how the real traffic moves; the braking of the group with the strongest brakes (only 5 braking steps in the data, which the pedal tests will fix).
-- **Verify** on the laptop: `.venv/bin/pytest wm_pipeline -q` (188 passed).
+- **Why it got stuck (2026-12-03, from the recording: 12 policy episodes and 4 CBF episodes, of which 2 timed out; 0 collisions):** the CBF predicted every other car in a straight line, but on this task a third of them turn left and a third turn right. Standing at the crossing looked unsafe at 533 of the 646 steps the ego stood there. A car really came closer than the 0.5 m margin at 8 of them.
+- **The fix (2026-12-03):**
+  - **The other cars follow their planned lanes** (new `planned_paths.py`). The plans come from CARLA's Traffic Manager. CarDreamer already draws them into the BEV, so the CBF knows nothing the policy doesn't see. Their speed isn't known, so they may slow down or speed up by 2 m/s^2, to at most 9 m/s.
+  - **Don't stop in a crossing.** With the plans alone, the ego stopped in the middle of the crossing while it was empty, and was then hit by a car that came later (14 of 75 simulated drives). Braking now only counts as safe if the ego then stands clear of every crossing lane, even an empty one.
+  - **Once in, drive out.** If the policy brakes in the middle of the crossing, the CBF drives on, because stopping there is what got it hit.
+  - **In an emergency the road still counts.** When nothing was safe for the cars, the old code ignored the road rule, although its comment said otherwise. Found in a simulated drive that left the lane.
+  - **Optional, off by default:** `--cbf-expect-new-cars 1` also assumes a new car may appear at the traffic's spawn point at any moment CarDreamer allows it.
+  - Tried and removed: rating "stand in the crossing" as less bad than "drive on close to a car" when nothing is safe. It made the ego stop in the crossing: 6 crashes in 90 drives instead of 0.
+- **Simulation results (2026-12-03).** The traffic is replayed from the recording (cars come as densely as in the task). The ego is the calibrated model, with pedals 80-120% as strong and noise. Drivers: steady at 4 or 6 m/s, and "nervous" ones that coast or brake at random, like the real policy does while it's held.
+
+  | Filter | Drives | Arrived | Crashed | Ran out of time |
+  |---|---|---|---|---|
+  | none (4 m/s drivers) | 100 | 34 | 66 | 0 |
+  | the CBF that got stuck on CARLA | 80 | 20 | 5 | 55 |
+  | **new CBF (default)** | 220 | 207 (94%) | **0** | 13 (6%) |
+  | new CBF, `--cbf-expect-new-cars 1` | 140 | 118 (84%) | **0** | 22 (16%) |
+  | new CBF, `--cbf-margin 0.3` | 220 | 215 (98%) | **0** | 5 (2%) |
+
+  - With things made worse on purpose (plans that arrive 3 or 6 m late, plans 0.3 m off, pedals only 70-80% as strong, twice the noise), 30 drives each: default 3 crashes in 210, with `expect_new_cars` 0 in 120. Plans that arrive late cost time: 17 of 30 drives ran out of time when they came 6 m late.
+  - What this doesn't show: the simulated drivers aren't the real policy, and they always drive up to the crossing in a similar way. It says the logic works, not what the numbers on CARLA will be. 0 crashes in 220 still allows a true rate of up to 1.4% (95%).
+  - The default keeps the 0.5 m margin, although 0.3 m waits less, because CARLA's cars will differ from the model more than the simulation's do.
+- **Known limits:** if the way out of a crossing is blocked by a stopped car, the filter may still prefer driving on (the left turn's exit has no other traffic). The filter takes about 16 ms per step on the laptop.
+- **Not known yet:** how the new version does on CARLA; whether the plans are known there as early as the BEV suggests (`trace_cbf.py` prints it); how much the weak brake fit of two of the three cars matters.
+- **Verify** on the laptop: `.venv/bin/pytest wm_pipeline -q` (229 passed).

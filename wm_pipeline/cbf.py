@@ -7,8 +7,12 @@ Safe set: C = {the ego overlaps no other car} intersected with {the ego stays in
 barrier functions, each >= 0 exactly on its part of the safe set:
 
 h_car(x)   There is a backup manoeuvre, braking to a stop or keeping on accelerating along the route, under which the
-           ego's footprint stays at least `margin` m clear of every other car for the next `horizon` seconds, whether
-           that car keeps its speed or keeps speeding up (or slowing down) as it did over the last few steps.
+           ego's footprint stays at least `margin` m clear of every other car for the next `horizon` seconds. A car whose
+           plan is known (planned_paths.py) follows it, at any speed it can reach; any other car drives straight on, at
+           its speed or speeding up (or slowing down) as it did over the last few steps.
+           Cars that are not there yet (TrafficAhead): braking only counts as safe if the ego then stands clear of every
+           lane that crosses its way; once it no longer can, the ego drives on until it is out of the crossing. With
+           expect_new_cars, a new car may also come in at the traffic's entry as soon as CarDreamer allows it.
            h_car = max over the two backups of (smallest clearance over the horizon) - margin.
 h_road(x)  The point the ego reaches in `lookahead` seconds at its current speed, if its wheel is straight from now on,
            is within `max_offset` m of its route: h_road = max_offset - distance(lookahead point, route). CarDreamer's own
@@ -23,8 +27,8 @@ Where each piece comes from (the papers in notes/cbf_design.md):
 - The condition h(x_{k+1}) >= (1 - gamma) h(x_k), gamma in (0, 1], is the discrete-time CBF of Katriniok et al. 2023
   (arXiv 2309.09268, Def. 2): h may shrink by at most a fraction gamma per step, so it never crosses 0.
 - Cars move along their paths as in Katriniok et al.: the ego along its route, with the acceleration measured for its
-  acc commands (late and gradual, where they use a double integrator); the other cars at constant velocity, and also
-  at their own measured acceleration, because CarDreamer's traffic starts from a standstill near the crossing.
+  acc commands (late and gradual, where they use a double integrator); the other cars along the lanes they plan to take,
+  with a range of speeds, because CarDreamer's traffic starts from a standstill near the crossing.
 - A clearance that already allows for braking is the same idea as He et al. 2021's (arXiv 2103.12382) barrier
   "gap - (v_rel)^2 / (2 a_l)", made two-dimensional by simulating the backup instead of using a formula, so it also
   covers crossing and oncoming traffic, which is what left turns have.
@@ -62,7 +66,11 @@ class CBFConfig:
     gamma_road: float = 0.3  # discrete-time CBF rate for h_road
     h_cap: float = 10.0  # barriers are capped here [m]: beyond this distance nothing is close enough to matter
     car_range: float = 60.0  # cars further than this from the ego are ignored [m]
-    n_circles: int = 3  # circles covering each car's outline
+    plan_speed_up: float = 2.0  # a car with a known plan may speed up this hard [m/s^2] ...
+    plan_slow_down: float = 2.0  # ... or slow down this hard, and be anywhere in between ...
+    plan_top_speed: float = 9.0  # ... but goes no faster than this [m/s]; the left turn's fastest car did 8.6
+    expect_new_cars: int = 0  # 1: also stay clear of a car that may still come in at the traffic's entry (waits longer)
+    n_circles: int = 5  # circles covering each car's outline (with 3 a car looks 0.2-0.3 m wider than it is)
 
     def __post_init__(self):
         if not (0 < self.gamma_car <= 1 and 0 < self.gamma_road <= 1):
@@ -101,6 +109,12 @@ def covering_circles(length: float, width: float, n: int) -> Tuple[np.ndarray, f
     slice_length = length / n
     offsets = -length / 2 + slice_length * (np.arange(n) + 0.5)
     return offsets, math.hypot(width / 2, slice_length / 2)
+
+
+def _distances(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """Distances [m] between points (..., 2), broadcast. The same as np.linalg.norm(a - b, axis=-1), several times faster."""
+    d = a - b
+    return np.sqrt(d[..., 0] * d[..., 0] + d[..., 1] * d[..., 1])
 
 
 def distance_to_polyline(points: np.ndarray, polyline: np.ndarray) -> np.ndarray:
@@ -172,10 +186,11 @@ class RoutePath:
         return self.points[index] + self.directions[index] * along[:, None], self.directions[index]
 
 
-class _OtherCars:
+class _StraightCars:
     """
-    The other cars' circles, predicted at constant velocity. A car that is speeding up or slowing down appears a second
-    time, predicted at that acceleration until it stands or reaches max_speed, so both futures have to be safe.
+    Cars whose plan is unknown: their circles, predicted at constant velocity. A car that is speeding up or slowing down
+    appears a second time, predicted at that acceleration until it stands or reaches max_speed, so both futures have to
+    be safe.
     """
 
     def __init__(self, cars: Sequence[VehicleState], accels: Sequence[float], n_circles: int, max_speed: float):
@@ -205,6 +220,125 @@ class _OtherCars:
         centre = self.position[None] + self.direction[None] * travelled[:, :, None]  # (J, K, 2)
         return centre[:, :, None, :] + self.offsets[None, :, :, None] * self.heading[None, :, None, :]
 
+    def clearance(self, times: np.ndarray, ego_centres: np.ndarray, ego_radius: float) -> float:
+        """Smallest gap [m] between the ego's circles (J, n, 2) at `times` (J,) and any of these cars; inf if none."""
+        if self.n == 0:
+            return np.inf
+        gaps = _distances(ego_centres[:, None, :, None, :], self.centres(times)[:, :, None, :, :])  # (J, K, n, n)
+        return float((gaps - ego_radius - self.radius[None, :, None, None]).min())
+
+
+class PlannedCars:
+    """
+    Cars whose plan is known (VehicleState.paths): each follows its path, at an unknown speed. From its speed now it may
+    speed up (at most to plan_top_speed) or slow down (at most to a stop), so at each time it can be anywhere on a stretch
+    of its path, and the ego has to stay clear of that whole stretch. A car with several possible paths has to be avoided
+    on all of them.
+    """
+
+    SPACING = 0.5  # the stretch is checked at places this far apart along the path [m]
+
+    def __init__(self, cars: Sequence[VehicleState], config: CBFConfig, start: float = 0.0):
+        """:param start: the cars are only there from this time on [s from now]; for cars that have yet to appear"""
+        self.speed_up, self.slow_down, self.top_speed, self.start = config.plan_speed_up, config.plan_slow_down, config.plan_top_speed, start
+        # Beyond this gap nothing matters: h_car is capped there.
+        self.reach = config.h_cap + config.margin
+        self.predicted = []  # per car and path: (speed, places (M, 2), circles (M, n, 2), circle radius, half its length)
+        furthest = config.horizon * max([self.top_speed] + [car.speed for car in cars])
+        s = np.arange(0.0, furthest + 2 * self.SPACING, self.SPACING)
+        for car in cars:
+            offsets, radius = covering_circles(*footprint(car.polygon), config.n_circles)
+            yaw = math.radians(car.yaw_deg)
+            for points in car.paths:
+                places, headings = RoutePath(car.position, np.array([math.cos(yaw), math.sin(yaw)]), points).pose(s)
+                circles = places[:, None, :] + offsets[None, :, None] * headings[:, None, :]
+                self.predicted.append((car.speed, places, circles, radius, np.abs(offsets).max()))
+
+    def _travelled(self, speed: float, accel: float, times: np.ndarray) -> np.ndarray:
+        """Distance [m] covered by `times` at a constant acceleration until the car stands or reaches its top speed."""
+        final = 0.0 if accel < 0 else max(speed, self.top_speed)
+        t = np.minimum(times, (final - speed) / accel)
+        return speed * t + 0.5 * accel * t**2 + final * (times - t)
+
+    def clearance(self, times: np.ndarray, ego_centres: np.ndarray, ego_radius: float) -> float:
+        """Smallest gap [m] between the ego's circles (J, n, 2) at `times` (J,) and any of these cars; inf if none is near."""
+        there = times >= self.start
+        if not there.any():
+            return np.inf
+        times, ego_centres = times[there] - self.start, ego_centres[there]
+        smallest = np.inf
+        middle = ego_centres.mean(axis=1)  # (J, 2)
+        ego_half = np.linalg.norm(ego_centres[0] - middle[0], axis=1).max()
+        for speed, places, circles, radius, half in self.predicted:
+            # The stretch the car can be on at each time, as first and last place, rounded outwards.
+            first = np.floor(self._travelled(speed, -self.slow_down, times) / self.SPACING)[:, None]
+            last = np.ceil(self._travelled(speed, self.speed_up, times) / self.SPACING)[:, None]
+            index = np.arange(len(places))[None]
+            on_stretch = (index >= first) & (index <= last)  # (J, M)
+            # Skip the pairs that are too far apart to matter, judging by the two cars' middles: the rest is exact.
+            apart = _distances(middle[:, None], places[None]) - ego_half - half - ego_radius - radius  # (J, M)
+            apart[~on_stretch] = np.inf
+            # The nearest pair first: its gap rules out most of the others.
+            j, m = np.unravel_index([np.argmin(apart)], apart.shape)
+            if apart[j[0], m[0]] >= min(self.reach, smallest):
+                continue
+            for _ in range(2):
+                gaps = _distances(ego_centres[j][:, :, None], circles[m][:, None, :])  # (pairs, n, n)
+                smallest = min(smallest, float(gaps.min()) - ego_radius - radius)
+                j, m = np.nonzero(apart <= smallest + 1e-9)  # (at least the nearest pair itself)
+        return smallest
+
+
+class TrafficAhead:
+    """Everything the ego has to stay clear of, as h_car sees it at one step."""
+
+    LANE_HALF = 1.0  # half the width of a car driving along a lane [m]
+
+    def __init__(self, gt: GroundTruthState, accels: Dict[int, float], config: CBFConfig, top_speed: float):
+        nearby = [car for car in gt.others if np.linalg.norm(car.position - gt.ego.position) <= config.car_range]
+        planned, unplanned = [c for c in nearby if c.paths], [c for c in nearby if not c.paths]
+        self.cars = [
+            _StraightCars(unplanned, [accels[c.actor_id] for c in unplanned], config.n_circles, top_speed),
+            PlannedCars(planned, config),
+        ]
+        self.lanes = []  # (points (M, 2), directions (M, 2)) of every lane new cars may come along
+        if gt.entry is not None:
+            new = gt.entry.car
+            if config.expect_new_cars:
+                self.cars.append(PlannedCars([new], config, start=self._next_car_in(gt, self.cars[1])))
+            for points in new.paths:
+                steps = np.diff(points, axis=0)
+                self.lanes.append((points[:-1], steps / np.linalg.norm(steps, axis=1, keepdims=True)))
+
+    @staticmethod
+    def _next_car_in(gt: GroundTruthState, cars: PlannedCars) -> float:
+        """Time [s] until a new car may appear: when the last one, speeding up, is min_gap m from the entry."""
+        entry = gt.entry
+        times, start = np.arange(0.0, 10.0, 0.05), 0.0
+        for car in gt.others:
+            distance = float(np.linalg.norm(car.position - entry.car.position))
+            if distance < entry.min_gap:
+                away = distance + cars._travelled(car.speed, cars.speed_up, times) >= entry.min_gap
+                start = max(start, float(times[np.argmax(away)] if away.any() else times[-1]))
+        return start
+
+    def clearance(self, times: np.ndarray, ego_centres: np.ndarray, ego_radius: float) -> float:
+        """Smallest gap [m] between the ego's circles (J, n, 2) at `times` (J,) and any car, there now or yet to come."""
+        return min(cars.clearance(times, ego_centres, ego_radius) for cars in self.cars)
+
+    def off_the_lanes(self, ego_centres: np.ndarray, heading: np.ndarray, ego_radius: float) -> float:
+        """
+        Gap [m] between the standing ego's circles (n, 2) and a car driving along any lane that crosses its way; inf if
+        there is none. Lanes that run the ego's own way don't count: there, the car behind can stop.
+        """
+        smallest = np.inf
+        for points, directions in self.lanes:
+            crossing = points[directions @ heading < 0.7]  # more than 45 degrees from the ego's heading
+            if len(crossing) > 0:
+                gap = np.linalg.norm(ego_centres[:, None] - crossing[None], axis=-1).min() - ego_radius - self.LANE_HALF
+                smallest = min(smallest, float(gap))
+        return smallest
+
 
 # ---- The filter ------------------------------------------------------------------------------------------------------
 
@@ -226,32 +360,36 @@ class CBFSafetyFilter:
         self,
         path: RoutePath,
         ego_circles: Tuple[np.ndarray, float],
-        others: _OtherCars,
+        others: TrafficAhead,
         pedals: PedalResponse,
         state: EgoState,
         s0: float,
         t0: float,
-    ) -> Tuple[float, float]:
+    ) -> Tuple[float, float, bool]:
         """
         h_car for an ego in `state`, s0 m along its route, t0 seconds from now: the larger, over the brake and go
         backups, of the smallest clearance [m] to any other car over the next `horizon` seconds, minus the margin.
-        Also returns the acc command of the backup that achieves it.
+        Also returns the acc command of the backup that achieves it, and whether braking would leave the ego standing
+        in a crossing.
+
+        Braking leaves the ego standing, for longer than anyone can look ahead. So it only counts as safe if the ego
+        then stands clear of every lane that crosses its way, even while that lane is empty: never stop in a crossing.
         """
-        if others.n == 0:
-            return self.config.h_cap, pedals.brake
         times = t0 + self.model.dt * np.arange(self._n_steps + 1)  # (J,)
-        other_centres = others.centres(times)  # (J, K, n, 2)
         offsets, radius = ego_circles
-        best, best_command = -np.inf, pedals.brake
+        best, best_command, stops_in_crossing = -np.inf, pedals.brake, False
         for command, slack in ((pedals.brake, pedals.brake_slack), (pedals.go, pedals.go_slack)):
             s = s0 + self.model.travel(pedals, state.speed, state.accel, state.pedal, command, self._n_steps, slack)
             position, heading = path.pose(s)  # (J, 2) each
             ego_centres = position[:, None, :] + offsets[None, :, None] * heading[:, None, :]  # (J, n, 2)
-            gaps = np.linalg.norm(ego_centres[:, None, :, None, :] - other_centres[:, :, None, :, :], axis=-1)  # (J, K, n, n)
-            clearance = float((gaps - radius - others.radius[None, :, None, None]).min())
+            clearance = others.clearance(times, ego_centres, radius)
+            if command == pedals.brake:
+                off_the_lanes = others.off_the_lanes(ego_centres[-1], heading[-1], radius)
+                stops_in_crossing = off_the_lanes < 0
+                clearance = min(clearance, off_the_lanes)
             if clearance > best:
                 best, best_command = clearance, command
-        return min(best - self.config.margin, self.config.h_cap), best_command
+        return min(best - self.config.margin, self.config.h_cap), best_command, stops_in_crossing
 
     def h_road(self, route: Optional[np.ndarray], position: np.ndarray, state: EgoState) -> float:
         """h_road [m]: max_offset minus the distance from the route of the point reached in `lookahead` seconds."""
@@ -277,12 +415,12 @@ class CBFSafetyFilter:
         dt = self.model.dt
         return EgoState(speed=speed, yaw=yaw, accel=(speed - before.speed) / dt, yaw_rate=turn / dt, pedal=u.acc, steer=u.steer)
 
-    def _accelerations(self, cars: Sequence[VehicleState]) -> List[float]:
+    def _accelerations(self, cars: Sequence[VehicleState]) -> Dict[int, float]:
         """Each car's acceleration [m/s^2] over the last 3 steps (fewer if it just appeared; 0 if this is its first)."""
-        accels = []
+        accels = {}
         for car in cars:
             speeds = self._speeds.get(car.actor_id, [])
-            accels.append((speeds[-1] - speeds[0]) / ((len(speeds) - 1) * self.model.dt) if len(speeds) > 1 else 0.0)
+            accels[car.actor_id] = (speeds[-1] - speeds[0]) / ((len(speeds) - 1) * self.model.dt) if len(speeds) > 1 else 0.0
         return accels
 
     # ---- the filter ----
@@ -303,12 +441,11 @@ class CBFSafetyFilter:
         route = road_polyline(route_wps)
 
         ego_circles = covering_circles(*footprint(ego.polygon), cfg.n_circles)
-        nearby = [car for car in gt.others if np.linalg.norm(car.position - ego.position) <= cfg.car_range]
-        others = _OtherCars(nearby, self._accelerations(nearby), cfg.n_circles, model.max_speed)
+        others = TrafficAhead(gt, self._accelerations(gt.others), cfg, model.max_speed)
 
         # h at x_k, and at x_{k+1} for each candidate action. The car barrier depends on the action only through its
         # acc command (the ego follows the route), the road barrier on both acc and steer.
-        h_car_now, backup = self.h_car(path, ego_circles, others, pedals, state, 0.0, 0.0)
+        h_car_now, backup, stops_in_crossing = self.h_car(path, ego_circles, others, pedals, state, 0.0, 0.0)
         h_road_now = self.h_road(route, ego.position, state)
         candidates = [Action.from_index(i, u_nom.config) for i in range(u_nom.config.n_actions)]
         h_car_next, h_road_next = {}, []
@@ -316,12 +453,15 @@ class CBFSafetyFilter:
             following = model.step(pedals, state, u.acc, u.steer)
             distance = 0.5 * (state.speed + following.speed) * dt
             if u.acc not in h_car_next:
-                h_car_next[u.acc], _ = self.h_car(path, ego_circles, others, pedals, following, distance, dt)
+                h_car_next[u.acc], _, _ = self.h_car(path, ego_circles, others, pedals, following, distance, dt)
             middle = state.yaw + 0.5 * following.yaw_rate * dt
             position = ego.position + distance * np.array([math.cos(middle), math.sin(middle)])
             h_road_next.append(self.h_road(route, position, following))
 
-        car_ok = [h_car_next[u.acc] >= (1 - cfg.gamma_car) * h_car_now - 1e-9 for u in candidates]
+        # Once braking would leave the ego standing in a crossing, only the go backup keeps it safe, and that one is only
+        # true if it is driven: dawdling there ends with the next car arriving first.
+        must_go = stops_in_crossing and backup == pedals.go
+        car_ok = [h_car_next[u.acc] >= (1 - cfg.gamma_car) * h_car_now - 1e-9 and (u.acc == pedals.go or not must_go) for u in candidates]
         road_ok = [h >= (1 - cfg.gamma_road) * h_road_now - 1e-9 for h in h_road_next]
         cost = [self._distance(u, u_nom) for u in candidates]
 
@@ -338,7 +478,8 @@ class CBFSafetyFilter:
             chosen, status = best(car_only), "road_relaxed"
         else:
             # Nothing keeps the car condition: drive the better backup, steering as close to u_nom's as the road allows.
-            chosen, status = best([i for i, u in enumerate(candidates) if u.acc == backup]), "infeasible"
+            backups = [i for i, u in enumerate(candidates) if u.acc == backup]
+            chosen, status = best([i for i in backups if road_ok[i]] or backups), "infeasible"
 
         self.history.append(CBFDecision(gt.timestep, h_car_now, h_road_now, u_nom.index, chosen, status))
         u_safe = u_nom if chosen == u_nom.index else candidates[chosen]

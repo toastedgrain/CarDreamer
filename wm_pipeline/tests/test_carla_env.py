@@ -52,6 +52,9 @@ class FakeWorld:
     def actor_transforms(self):
         return {actor.id: actor.transform for actor in self.actors}
 
+    # As upstream's: cars without a plan (the ego, cars that just appeared) are missing.
+    actor_actions = {}
+
 
 class FakeBaseEnv:
     """The part of CarlaRightTurnEnv the adapter reads. A second car appears at step 1, as the flow spawns it."""
@@ -134,6 +137,43 @@ def test_route_waypoints_come_from_the_env_state():
     adapter.reset()
     assert adapter.route_waypoints() == ROUTE
     assert make_observation(adapter.reset(), adapter.route_waypoints()).instruction.waypoints.shape == (2, 3)
+
+
+def test_ground_truth_gives_each_car_its_planned_path():
+    adapter, base = _adapter()
+    adapter.reset()
+    adapter.step(0)
+    assert adapter.ground_truth().others[0].paths == ()  # no plan known
+    start = SimpleNamespace(road_id=7, lane_id=-1, transform=SimpleNamespace(location=SimpleNamespace(x=-3.4, y=-151.0)))
+    end = SimpleNamespace(road_id=7, lane_id=-1, transform=SimpleNamespace(location=SimpleNamespace(x=-3.4, y=-150.0)))
+    start.next, end.next = lambda distance: [end], lambda distance: []
+    base._world.actor_actions = {CAR_ID: [(SimpleNamespace(value="LaneFollow"), start)]}
+    gt = adapter.ground_truth()
+    (path,) = gt.others[0].paths
+    np.testing.assert_allclose(path, [[-3.4, -151.0], [-3.4, -150.0]])
+    assert gt.ego.paths == ()
+
+
+def test_ground_truth_says_where_new_cars_come_in():
+    adapter, base = _adapter()
+    adapter.reset()
+    assert adapter.ground_truth().entry is None  # a task without a traffic flow
+    base.flow_transform = SimpleNamespace(location="the spawn location", rotation=SimpleNamespace(yaw=90.0))
+    end = SimpleNamespace(road_id=7, lane_id=-1, transform=SimpleNamespace(location=SimpleNamespace(x=-3.4, y=-150.2)), next=lambda distance: [])
+    start = SimpleNamespace(road_id=7, lane_id=-1, transform=SimpleNamespace(location=SimpleNamespace(x=-3.4, y=-151.2)), next=lambda distance: [end])
+    base.flow_transform.location = SimpleNamespace(x=-3.4, y=-151.2)
+    base._world.carla_map = SimpleNamespace(get_waypoint=lambda location: start if location is base.flow_transform.location else None)
+    adapter.reset()
+    assert adapter.ground_truth().entry is None  # a flow without min_flow_dist never spawns a car
+    base._config.min_flow_dist = 6
+    adapter.reset()
+    entry = adapter.ground_truth().entry
+    assert entry.min_gap == 6.0
+    np.testing.assert_allclose(entry.car.position, [-3.4, -151.2])
+    assert entry.car.yaw_deg == 90.0 and entry.car.speed == 0.0
+    np.testing.assert_allclose(entry.car.paths[0], [[-3.4, -151.2], [-3.4, -150.2]])
+    sides = np.ptp(entry.car.polygon, axis=0)  # facing +y: as long as CarDreamer's longest Audi, and as wide
+    np.testing.assert_allclose(sides, [2.0, 4.9], atol=0.05)
 
 
 def test_ground_truth_describes_the_ego():
